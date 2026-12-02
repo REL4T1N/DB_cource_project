@@ -1,0 +1,3 @@
+model_id,plate,vin,manufacture_year,fuel_type,fuel_level,kilometrage,commissioned_at
+1,IMPORT01,TEST0000000000011,2022,petrol,14,1000,2025-01-01T10:00:00+03:00
+1,IMPORT02,TEST0000000000012,2022,petrol,15,1000,2025-01-01T10:00:00+03:00
