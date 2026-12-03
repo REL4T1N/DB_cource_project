@@ -184,7 +184,7 @@ def test_optional_parameters_and_boundary_eligibility(check, services, promo):
 def test_upgrade_from_previously_applied_functions(monkeypatch):
     from uuid import uuid4
     from db import SQL, run
-    from migrate import MIGRATIONS, migrate
+    from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
     schema = 'start_upgrade_' + uuid4().hex
     run(f'CREATE SCHEMA {schema};')
     try:
@@ -201,7 +201,7 @@ def test_upgrade_from_previously_applied_functions(monkeypatch):
         migrate()
         migrate()
         assert run("SELECT count(*) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname='start_rental';", tuples=True).strip() == '1'
-        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == '9'
+        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
     finally:
         run(f'DROP SCHEMA {schema} CASCADE;')
 
@@ -291,3 +291,62 @@ def test_replay_checks_role_before_key(check):
 def test_kilometer_tariff_is_explicit(check):
     assert check(SETUP + "INSERT INTO tariffs(name,billing_mode,unit_rate) VALUES('Distance','km',4);" +
                  f"SELECT selected_tariff_id,billing_mode,unit_rate FROM start_rental(2,1,2,NULL,NULL,'{KEY}');") == '2|km|4.00'
+
+
+def test_two_clients_start_same_vehicle_at_barrier():
+    """Две независимые сессии открыты до барьера, затем одновременно вызывают start."""
+    import os
+    import select
+    import subprocess
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+    from db import SQL, run
+    from conftest import ROOT
+    from migrate import MIGRATIONS
+
+    schema = 'barrier_race_' + uuid4().hex
+    run(f'CREATE SCHEMA {schema}; SET search_path={schema};' +
+        '\n'.join((SQL / f).read_text() for f in MIGRATIONS) +
+        (ROOT / 'tests/control.sql').read_text() + SETUP + """
+        UPDATE users SET verification_status='verified' WHERE id=1;
+        INSERT INTO driving_licenses(user_id,driving_license_id,issue_date,expiration_date)
+        VALUES(1,'BARRIER',current_date-1,current_date+1);
+        INSERT INTO license_categories VALUES(2,'B');
+        """)
+    barrier = threading.Barrier(2, timeout=15)
+
+    def client(actor):
+        proc = subprocess.Popen([os.environ.get('PSQL','psql'), '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            proc.stdin.write(f"BEGIN; SET LOCAL search_path={schema}; SET LOCAL statement_timeout='10s';\n\\echo READY\n".encode())
+            proc.stdin.flush()
+            assert select.select([proc.stdout], [], [], 10)[0], 'session not ready'
+            assert proc.stdout.readline().strip() == b'READY'
+            barrier.wait()
+            out, err = proc.communicate(f"SELECT status FROM start_rental({actor},1,1,ARRAY[1,2]::bigint[],NULL,'{uuid4()}'); COMMIT;".encode(), timeout=15)
+            if proc.returncode:
+                assert b'VEHICLE_UNAVAILABLE' in err, err.decode()
+                return 'conflict'
+            assert out.strip() == b'active'
+            return 'success'
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(client, [1, 2]))
+        assert sorted(results) == ['conflict', 'success']
+        assert run(f"SET search_path={schema};" + """
+            SELECT (SELECT count(*) FROM rentals WHERE status='active'),
+                   (SELECT status FROM vehicles WHERE id=1),
+                   (SELECT count(*) FROM rental_services),
+                   (SELECT count(*) FROM user_promocodes WHERE used_at IS NOT NULL),
+                   (SELECT count(*) FROM payments),
+                   (SELECT count(*) FROM audit_log WHERE entity='rentals' AND action='INSERT' AND actor_id IS NOT NULL);
+            """, tuples=True).strip() == '1|rented|2|0|3|1'
+    finally:
+        run(f'DROP SCHEMA {schema} CASCADE;')
