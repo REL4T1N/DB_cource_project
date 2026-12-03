@@ -1,10 +1,10 @@
--- psql client streams a local UTF-8 CSV on standard input after the COPY command.
+-- Команда COPY получает строки локального CSV в кодировке UTF-8 через стандартный ввод psql.
 SELECT pg_advisory_xact_lock(7812510601);
 CREATE TEMP TABLE vehicle_csv (
     line_no bigint GENERATED ALWAYS AS IDENTITY, model_id text, plate text, vin text, manufacture_year text,
     fuel_type text, fuel_level text, kilometrage text, commissioned_at text
 ) ON COMMIT DROP;
--- COPY_INPUT
+-- Загрузка строк CSV
 DO $$
 DECLARE row_data vehicle_csv; model_key bigint; new_id bigint; fuel smallint; entered timestamptz;
 BEGIN

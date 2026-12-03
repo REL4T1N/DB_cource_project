@@ -11,7 +11,7 @@ from reports import report_sql
 
 @pytest.fixture
 def check():
-    """Each case creates a private schema in a transaction and rolls everything back."""
+    """Каждая проверка создаёт отдельную схему внутри транзакции и в конце откатывает все изменения."""
     def execute(body, *, controls=True, migrated=True):
         name = "stage_test_" + uuid.uuid4().hex
         files = ["01_schema.sql","02_constraints.sql"]

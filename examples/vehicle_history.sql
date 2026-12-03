@@ -1,4 +1,4 @@
--- В DBeaver подключитесь к carsharing_realistic и выполните запрос целиком.
+-- В DBeaver подключитесь к carsharing_demo_v2 и выполните запрос целиком.
 WITH car AS (SELECT id FROM vehicles WHERE license_plate_number='DEMO1'),
 events AS (
     SELECT r.start_time AS at, 4 AS seq, 'Начало аренды' AS event, r.id AS rental_id,

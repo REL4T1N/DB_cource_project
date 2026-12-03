@@ -5,7 +5,7 @@ from db import SQL, run
 
 
 def report_sql(number):
-    sections = re.split(r"^-- report: (\d+)\s*$", (SQL / "06_analytics.sql").read_text(encoding="utf-8"), flags=re.M)
+    sections = re.split(r"^-- Отчёт: (\d+)\s*$", (SQL / "06_analytics.sql").read_text(encoding="utf-8"), flags=re.M)
     return dict(zip(map(int, sections[1::2]), sections[2::2]))[number].strip().rstrip(";")
 
 

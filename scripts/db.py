@@ -1,4 +1,4 @@
-"""Shared psql client. Credentials are read by libpq (PG* / .pgpass)."""
+"""Общий клиент psql. Параметры подключения libpq берёт из переменных PG*, а пароль может прочитать из файла .pgpass."""
 import os
 from pathlib import Path
 import subprocess

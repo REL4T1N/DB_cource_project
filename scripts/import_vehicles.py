@@ -23,7 +23,7 @@ def import_csv(path):
             writer.writerow(row)
     body = (SQL / "04_import.sql").read_text(encoding="utf-8")
     copy = "\\copy vehicle_csv(" + ",".join(HEADER) + ") FROM PSTDIN WITH (FORMAT csv)"
-    run(transaction(body.replace("-- COPY_INPUT", copy)), data=stream.getvalue().encode("utf-8"))
+    run(transaction(body.replace("-- Загрузка строк CSV", copy)), data=stream.getvalue().encode("utf-8"))
 
 
 if __name__ == "__main__":
