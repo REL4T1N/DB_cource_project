@@ -354,7 +354,7 @@ def test_upgrade_from_start_rental_preserves_data_and_repeats(monkeypatch):
     from uuid import uuid4
     from conftest import ROOT
     from db import SQL, run
-    from migrate import MIGRATIONS, migrate
+    from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
 
     schema = 'operations_upgrade_' + uuid4().hex
     run(f'CREATE SCHEMA {schema};')
@@ -376,7 +376,7 @@ def test_upgrade_from_start_rental_preserves_data_and_repeats(monkeypatch):
         migrate()
         assert run('SELECT row_to_json(r) FROM rentals r ORDER BY id;', tuples=True) == original
         assert run('SELECT count(*) FROM audit_log;', tuples=True) == audit
-        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == '9'
+        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
         assert run(FINISH.replace('SELECT *', 'SELECT payment_status'), tuples=True).strip() == 'succeeded'
     finally:
         run(f'DROP SCHEMA {schema} CASCADE;')
