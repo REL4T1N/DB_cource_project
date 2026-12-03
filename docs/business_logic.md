@@ -199,3 +199,181 @@ COMMIT первой транзакции, затем проверяет резу
 ```sh
 PGHOST=/tmp PGPORT=55439 PGDATABASE=postgres /tmp/carsharing-test-venv/bin/python -m pytest -q tests
 ```
+
+## Возврат, повтор оплаты и ТО: контракт для участника 3
+
+Все четыре операции находятся в `sql/08_functions.sql`. HTTP-маршруты здесь
+не реализованы. Вызывать параметризованным `SELECT * FROM имя_функции(...)`
+в одной READ COMMITTED транзакции; ответ отправлять после COMMIT. `actor_id`
+получать только из проверенного токена. Целочисленные приборы и UUID валидировать
+в API до SQL: PostgreSQL допускает округление при явном приведении дробных
+чисел к integer/smallint. Не передавать исход платежа или время от клиента.
+
+Точные сигнатуры и поля результата:
+
+```sql
+finish_rental(actor_id bigint, rental_id bigint, end_km integer,
+              end_fuel smallint, request_key uuid)
+RETURNS TABLE (
+    finished_rental_id bigint, status text, end_time timestamptz,
+    final_km integer, final_fuel smallint, distance_km integer,
+    price numeric, payment_id bigint, payment_status text, debt numeric,
+    vehicle_status text, maintenance_id bigint
+)
+
+retry_payment(actor_id bigint, rental_id bigint, request_key uuid)
+RETURNS TABLE (
+    payment_id bigint, paid_rental_id bigint, amount numeric, status text,
+    attempted_at timestamptz, debt numeric
+)
+
+open_maintenance(actor_id bigint, vehicle_id bigint, reason text, request_key uuid)
+RETURNS TABLE (
+    maintenance_id bigint, selected_vehicle_id bigint, origin text,
+    saved_reason text, opened_at timestamptz, vehicle_status text
+)
+
+close_maintenance(actor_id bigint, maintenance_id bigint, end_km integer,
+                  end_fuel smallint, request_key uuid)
+RETURNS TABLE (
+    closed_maintenance_id bigint, vehicle_id bigint, closed_at timestamptz,
+    close_km integer, close_fuel smallint, vehicle_status text
+)
+```
+
+Каждая функция возвращает ровно одну строку. Имена входных и выходных аргументов
+PostgreSQL должны различаться. В JSON API переименовать finished_rental_id и
+paid_rental_id → rental_id; final_km/final_fuel → end_km/end_fuel;
+selected_vehicle_id → vehicle_id; saved_reason → reason;
+closed_maintenance_id → maintenance_id. Деньги сериализовать из Decimal,
+время — с часовым поясом. У finish status всегда completed; payment_status —
+succeeded/failed. У retry status — исход платежа. У open origin всегда manual,
+vehicle_status всегда maintenance. У close vehicle_status всегда available.
+
+Возврат разрешён владельцу с ролью client независимо от допуска, возраста и
+текущих прав. Блокировки: клиент FOR UPDATE → машина FOR UPDATE → аренда
+FOR UPDATE. После блокировок повторно проверяются владелец, активность, состояние
+машины и отсутствие открытого ТО. Одометр не меньше стартового и текущего.
+clock_timestamp() после блокировок определяет время завершения; стоимость
+вычисляется из rentals.billing_mode/unit_rate/discount_pct и сохранённых
+rental_services.unit_price. Завершение, первая оплата на всю цену, приборы,
+состояние машины, автоматическое ТО и аудит фиксируются атомарно.
+При end_fuel 0–14 создаётся одно auto_low_fuel с reason=low_fuel и source_rental_id;
+при 15–100 машина становится available. Ошибка SQL откатывает всё; ожидаемый
+отказ имитатора сохраняет completed и failed с долгом.
+
+Повтор оплаты блокирует клиента, затем аренду. Разрешён только владельцу-client,
+в том числе blocked. При новом ключе аренда должна быть completed; вся текущая
+задолженность равна price минус сумма succeeded. failed не уменьшает долг.
+Новая попытка списывает всю задолженность или сохраняет failed на ту же сумму.
+При нулевом долге новая попытка не создаётся: ALREADY_PAID.
+
+ТО требует текущей роли admin. Порядок блокировок: машина → запись ТО;
+клиентские строки не блокируются. Ручное открытие допускается для available
+без активной аренды и открытого ТО. reason нормализуется btrim, пустая причина
+запрещена. Закрытие требует открытой заявки, статуса maintenance, отсутствия
+активной аренды, одометра ≥ текущего и топлива 15–100. close_km/close_fuel,
+closed_by/closed_at/close_key и состояние машины сохраняются одной транзакцией.
+
+### Идемпотентность
+
+Права проверяются прежде ключа, ключ — прежде состояния. Области ключей:
+finish — `(user_id, finish_key)`; retry — `(rental_id, request_key)`;
+open — `(opened_by, open_key)`; close — `(closed_by, close_key)`.
+Разные виды операций имеют независимые области. Ключ оплаты первой попытки
+совпадает с finish_key; retry с этим ключом возвращает первую попытку.
+Тот же UUID для другой аренды при retry разрешён, поскольку область — аренда.
+
+finish сравнивает ID аренды и finish_payload `{end_km, end_fuel}`. Ответ всегда
+использует первую оплату с finish_key, исходный end_fuel и ТО с source_rental_id.
+Долг в ответе — долг непосредственно после первой оплаты. Позднейшее погашение,
+закрытие ТО, заправка и новая поездка не меняют повторный ответ.
+
+retry возвращает исходную попытку, включая attempted_at и долг после неё:
+для succeeded — 0, для failed — amount. Поэтому повтор failed после последующей
+успешной оплаты всё ещё показывает исходный долг. Актуальный долг читать
+отдельно из состояния аренды/представления. open сравнивает машину и обрезанную
+причину; close — ID заявки и сохранённые close_km/close_fuel. Открытие после
+закрытия той же заявки возвращает первоначальный ответ maintenance; повторное
+закрытие после нового ТО возвращает первоначальный available, не меняя машину.
+
+Изменение объекта или параметров в той же области — KEY_REUSED. После отката
+ключ не занят. Уникальные индексы остаются последним барьером. При 23505 именно
+по ключам операций откатить всю транзакцию и ограниченно повторить с тем же
+ключом: например, два открытия одним администратором разных машин могут
+столкнуться по `(opened_by, open_key)`. После повтора будет KEY_REUSED.
+Не маскировать остальные 23505. Для 40001/40P01 допустим ограниченный повтор
+всей транзакции. При остальных технических ошибках — 500 после ROLLBACK.
+
+### Настройка имитатора
+
+По умолчанию в служебной `payment_simulator_config` одна строка
+`singleton=true, decline=false`. Ответственный за демонстрационную БД выполняет
+под владельцем миграций (в нужной схеме):
+
+```sql
+BEGIN;
+UPDATE payment_simulator_config SET decline=true WHERE singleton;
+COMMIT;
+```
+
+Вернуть успех: та же команда с `decline=false`. Настройка общая для окружения,
+действует на новые попытки после фиксации изменения, сохраняется между
+соединениями и не меняет уже записанные результаты. Нулевая сумма всегда даёт
+succeeded на 0 даже при decline=true. В тестах UPDATE выполняется внутри
+откатываемой транзакции. Изменение режима не является HTTP-операцией.
+
+`REVOKE ALL ... FROM PUBLIC` исключает публичное изменение таблицы. Вспомогательная
+simulate_payment(amount numeric) RETURNS text имеет SECURITY DEFINER,
+search_path=pg_catalog и стандартное SQL-тело BEGIN ATOMIC: ссылка на настоящую
+таблицу связывается при создании, подмена через временную таблицу невозможна.
+Её единственное повышенное полномочие — чтение настройки. Она не записывает
+оплату и не изменяет режим. Пользовательские GUC и параметры API на режим
+не влияют. Операционные функции сохраняют SECURITY INVOKER, как start_rental;
+полная настройка ролей остаётся этапом развёртывания. Участник 3 должен подключать
+публичный API отдельной ролью, не владельцем миграций; этой роли нельзя выдавать
+права изменения payment_simulator_config, владение таблицей/функцией, членство
+в роли владельца или общее право записи во все таблицы схемы. Служебному
+администратору приложения не нужны полномочия владельца БД.
+
+### Бизнес-ошибки
+
+SQLSTATE P0001, `diag.message_primary` — точный code,
+`diag.message_detail` — JSON `{"field":"имя_поля"}`. Обрабатывать после ROLLBACK.
+
+| HTTP | code | field | Где возникает |
+|---|---|---|---|
+| 403 | FORBIDDEN | actor_id | Неверная роль во всех четырёх операциях |
+| 404 | NOT_FOUND | actor_id, rental_id, vehicle_id или maintenance_id | Объект не найден; чужая аренда скрывается |
+| 422 | REQUEST_KEY_REQUIRED | request_key | Все операции, UUID отсутствует |
+| 409 | KEY_REUSED | request_key | finish/open/close, изменились объект или параметры |
+| 409 | ALREADY_CLOSED | rental_id или maintenance_id | finish/close с новым ключом после закрытия |
+| 409 | VEHICLE_UNAVAILABLE | vehicle_id | finish/open/close, состояние машины противоречит операции |
+| 422 | INVALID_ODOMETER | end_km | finish/close, NULL либо уменьшение показания |
+| 422 | INVALID_FUEL | end_fuel | finish/close, NULL либо вне 0–100 |
+| 409 | FUEL_TOO_LOW | end_fuel | close, 0–14% |
+| 422 | REASON_REQUIRED | reason | open, NULL либо пустая обрезанная причина |
+| 409 | RENTAL_NOT_COMPLETED | rental_id | retry с новым ключом для активной аренды |
+| 409 | ALREADY_PAID | rental_id | retry с новым ключом при нулевом долге |
+
+Ошибки типов, формата UUID, дробных показаний и обязательных JSON-полей
+участник 3 преобразует в 422 до вызова функций. Технические ошибки не заменять
+успешным результатом и не подавлять внутри транзакции запроса.
+
+Обновление существующей установки: `python scripts/migrate.py` автоматически
+применяет `08_functions.sql:finish_payment_maintenance_v1`. Повторный запуск
+сохраняет данные, режим имитатора и девять записей schema_migrations.
+
+Проверка 3 декабря 2026 года: **217 passed за 12,25 с**, PostgreSQL **18.7**,
+pytest 9.2.0, изолированный кластер `/tmp/carsharing-test-pg`. Добавлены 87
+интеграционных проверок в `tests/test_finish_maintenance.py`, включая 12
+сценариев с двумя соединениями, границы 0/14/15/100%, снимки цены, нулевую
+стоимость, отказ/погашение, области ключей, исходные ответы после последующих
+операций, ограничения настройки имитатора, подмену search_path, обновление
+старой заполненной установки и полный откат данных/аудита/ключей при SQL-сбое.
+Предыдущие 130 тестов также проходят. `git diff --check` без замечаний.
+Целевой PostgreSQL 16 в этом окружении не проверен.
+
+```sh
+PGHOST=/tmp PGPORT=55439 PGDATABASE=postgres /tmp/carsharing-test-venv/bin/python -m pytest -q tests
+```

@@ -17,7 +17,7 @@ from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
     (61, 2, 'km', 4, 0, 0, '8.00'),
     (61, 2, 'minute', 10, 100, 80, '80.00'),
     (3600, 0, 'km', 4, 0, 80, '80.00'),
-    # Rounding the base or services first would produce a different total.
+    # Округление базы или услуг до сложения изменило бы итог.
     (1, 1, 'km', '0.015', 50, '0.004', '0.01'),
     (1, 1, 'km', '0.005', 0, 0, '0.01'),
     (1, 2147483647, 'km', 1, 0, 0, '2147483647.00'),
@@ -134,7 +134,7 @@ def test_upgrade_repeat_migration_and_actor_scope(monkeypatch):
     run(f'CREATE SCHEMA {schema};')
     try:
         monkeypatch.setenv('PGOPTIONS', f'-c search_path={schema}')
-        # Reproduce an already populated deployment at version 07.
+        # Воспроизводим заполненную базу с уже применённой версией 07.
         run('BEGIN; CREATE TABLE schema_migrations(version text PRIMARY KEY, '
             'applied_at timestamptz NOT NULL DEFAULT current_timestamp);' +
             '\n'.join((SQL / f).read_text() +

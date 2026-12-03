@@ -3,7 +3,7 @@ CREATE TABLE audit_log (
     entity text NOT NULL CHECK (entity IN ('rentals', 'vehicles')),
     entity_id bigint NOT NULL,
     action text NOT NULL CHECK (action IN ('INSERT', 'UPDATE', 'DELETE')),
-    -- No FK: the journal must survive removal of an otherwise unused actor.
+    -- Без внешнего ключа: журнал сохраняется после удаления автора.
     actor_id bigint CHECK (actor_id > 0),
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     old_row jsonb,
@@ -33,8 +33,8 @@ BEGIN
         END IF;
     END IF;
 
-    -- Explicit allowlists: arbitrary request payloads and future secret columns
-    -- are never copied. No access to users or driving_licenses is needed.
+    -- Явный список полей исключает произвольные параметры запросов и будущие секреты.
+    -- Обращение к users и driving_licenses не требуется.
     IF TG_TABLE_NAME = 'rentals' THEN
         allowed_fields := ARRAY['id','user_id','vehicle_id','tariff_id','start_time','end_time',
             'status','start_km','end_km','distance_km','start_fuel','end_fuel',
@@ -51,8 +51,8 @@ BEGIN
         SELECT jsonb_object_agg(key, value) INTO next_row
         FROM jsonb_each(to_jsonb(NEW)) WHERE key = ANY(allowed_fields);
     END IF;
-    -- Bind the destination to the source table's schema, independent of the
-    -- caller's search_path. Invoker rights; future operation owners need INSERT.
+    -- Журнал выбирается в схеме исходной таблицы независимо от search_path вызывающего.
+    -- Используются права вызывающего; владельцам операций потребуется право INSERT.
     EXECUTE format('INSERT INTO %I.audit_log(entity, entity_id, action, actor_id, old_row, new_row)
                     VALUES ($1, $2, $3, $4, $5, $6)', TG_TABLE_SCHEMA)
     USING TG_TABLE_NAME, (coalesce(next_row, previous_row)->>'id')::bigint, TG_OP,
