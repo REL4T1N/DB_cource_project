@@ -32,6 +32,14 @@ SELECT (SELECT id FROM models ORDER BY id OFFSET ((g-1)%3) LIMIT 1),
        'DEMO'||g, lpad(g::text,17,'0'),2022,'petrol',70,0,'available','2024-01-01'
 FROM generate_series(1,32) g;
 
+-- Standalone use defaults to the original demo history.
+\if :{?catalog_only}
+\else
+\set catalog_only false
+\endif
+\if :catalog_only
+-- The realistic profile supplies its own chronological history after this script.
+\else
 -- Dense fixture ordinals are independent of identity sequence gaps after rolled-back imports.
 CREATE TEMP TABLE fixture_users ON COMMIT DROP AS
 SELECT id, row_number() OVER (ORDER BY email) AS slot FROM users WHERE role='client';
@@ -95,3 +103,5 @@ WITH v AS (
 )
 INSERT INTO maintenance(vehicle_id,origin,reason,opened_at) SELECT id,'auto_low_fuel','low_fuel',commissioned_at FROM v;
 REFRESH MATERIALIZED VIEW mv_monthly_revenue;
+
+\endif
