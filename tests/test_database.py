@@ -18,7 +18,7 @@ def test_migration_preserves_service(check):
 ])
 def test_constraints(check,bad_sql):
     with pytest.raises(RuntimeError,match="violates|нарушает"):
-        # Exercise the original CHECKs without the completed-rental trigger masking them.
+        # Проверяем исходные CHECK без перехвата ошибки триггером завершённой аренды.
         check(bad_sql+";", migrated=False)
 
 

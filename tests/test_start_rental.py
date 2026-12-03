@@ -1,4 +1,4 @@
-"""Start contract against real PostgreSQL, each case rolled back by check()."""
+"""Проверки контракта старта на PostgreSQL; check() откатывает каждый сценарий."""
 import json
 
 import pytest
@@ -22,7 +22,7 @@ VALUES(2,1,clock_timestamp()-interval '1 hour');
 
 def assert_error(check, setup, call, code, field):
     call = call.replace('SELECT * FROM start_rental', 'PERFORM * FROM start_rental')
-    # Subtransaction catches the exception and inspects its machine contract.
+    # Подтранзакция перехватывает исключение и проверяет код, SQLSTATE и поле ошибки.
     return check(SETUP + setup + f"""
     DO $test$ DECLARE msg text; state text; detail text;
     BEGIN
@@ -105,7 +105,7 @@ def test_start_rejections(check, setup, call, code, field):
 
 
 def test_active_rental_and_used_promo(check):
-    # Same client lock serializes new starts, even for a different key.
+    # Блокировка клиента упорядочивает старты даже с разными ключами.
     assert assert_error(check, CALL, CALL.replace(KEY, '22222222-2222-2222-2222-222222222222'),
                         'ACTIVE_RENTAL', 'actor_id') == '1|rented|1|3'
 
@@ -148,7 +148,7 @@ def test_promo_cannot_be_used_twice(check):
 
 
 def test_rollback_after_all_start_writes_and_retry(check):
-    # Fail the last write, after rental/services/promo/audit were already written.
+    # Сбой последней записи откатывает уже сохранённые аренду, услуги, промокод и аудит.
     result = check(SETUP + """
     CREATE FUNCTION fail_vehicle() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
         RAISE EXCEPTION 'injected technical failure'; END $$;
@@ -189,19 +189,19 @@ def test_upgrade_from_previously_applied_functions(monkeypatch):
     run(f'CREATE SCHEMA {schema};')
     try:
         monkeypatch.setenv('PGOPTIONS', f'-c search_path={schema}')
-        # Prior release had all seven migrations, but only calculate_price in 08.
+        # Прежняя версия содержала семь миграций, но в 08 была только calculate_price.
         scripts = []
         for filename in MIGRATIONS:
             source = (SQL / filename).read_text()
             if filename == '08_functions.sql':
-                source = source.split('-- Invoker rights:')[0]
+                source = source.split('CREATE OR REPLACE FUNCTION start_rental(')[0]
             scripts.append(source)
         run('CREATE TABLE schema_migrations(version text PRIMARY KEY);' + '\n'.join(scripts) +
             '\n'.join(f"INSERT INTO schema_migrations VALUES('{f}');" for f in MIGRATIONS))
         migrate()
         migrate()
         assert run("SELECT count(*) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname='start_rental';", tuples=True).strip() == '1'
-        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == '8'
+        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == '9'
     finally:
         run(f'DROP SCHEMA {schema} CASCADE;')
 
@@ -218,7 +218,7 @@ def test_upgrade_from_previously_applied_functions(monkeypatch):
     ("UPDATE users SET verification_status='blocked' WHERE id=2;", CALL, 'DRIVER_NOT_ELIGIBLE'),
 ])
 def test_concurrent_start_waits_and_rereads(first_sql, second_sql, expected):
-    """Hold an uncommitted change; prove the second connection waits before releasing it."""
+    """Проверяем ожидание вторым соединением блокировки незавершённой транзакции."""
     import os
     import select
     import subprocess
@@ -245,7 +245,7 @@ def test_concurrent_start_waits_and_rereads(first_sql, second_sql, expected):
     try:
         process.stdin.write(f"BEGIN; SET LOCAL search_path={schema};\n{first_sql}\n\\echo READY\n".encode())
         process.stdin.flush()
-        # Read a marker without relying on fixed sleeps to establish the first lock.
+        # Маркер подтверждает получение первой блокировки без ожидания фиксированного времени.
         first_output = []
         while True:
             assert select.select([process.stdout], [], [], 10)[0], 'first session did not acquire locks'

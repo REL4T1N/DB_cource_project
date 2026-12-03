@@ -15,8 +15,8 @@ FOR EACH ROW EXECUTE FUNCTION prevent_odometer_decrease();
 CREATE FUNCTION protect_completed_rental() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
-    -- INSERT of completed history and active -> completed remain possible.
-    -- Even an UPDATE assigning the same values is forbidden after completion.
+    -- Вставка истории и переход active → completed разрешены.
+    -- После завершения запрещён даже UPDATE без изменения значений.
     IF OLD.status = 'completed' THEN
         RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'completed rental is immutable';
     END IF;

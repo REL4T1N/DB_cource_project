@@ -1,4 +1,4 @@
--- Pure calculation over the snapshots saved at rental start; no table access.
+-- Расчёт использует стартовые снимки аренды и не обращается к таблицам.
 CREATE OR REPLACE FUNCTION calculate_price(
     elapsed_seconds numeric, distance_km integer, billing_mode text,
     unit_rate numeric, discount_pct numeric, services_total numeric
@@ -36,8 +36,8 @@ BEGIN
 END;
 $$;
 
--- Invoker rights: API supplies actor_id from its authenticated token.
--- P0001 MESSAGE is a stable API code; DETAIL contains JSON with the input field.
+-- Права вызывающего: API берёт actor_id из проверенного токена.
+-- Для P0001 поле MESSAGE содержит код API, DETAIL — JSON с именем входного поля.
 CREATE OR REPLACE FUNCTION start_rental(
     actor_id bigint, vehicle_id bigint, tariff_id bigint, service_ids bigint[],
     promo_code text, request_key uuid
@@ -64,7 +64,7 @@ DECLARE
     moscow_today date;
     discount numeric := 0;
 BEGIN
-    -- All operations touching this client must use the same first lock.
+    -- Все операции с клиентом сначала блокируют его строку.
     SELECT u.* INTO client_row FROM users u WHERE u.id=actor_id FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"actor_id"}';
@@ -117,7 +117,7 @@ BEGIN
            OR EXISTS(SELECT FROM rentals r WHERE r.vehicle_id=vehicle_id AND r.status='active') THEN
             RAISE EXCEPTION USING MESSAGE='VEHICLE_UNAVAILABLE', DETAIL='{"field":"vehicle_id"}';
         END IF;
-        -- Lookup identifies a row only; its mutable state is read again under lock below.
+        -- Поиск определяет только ID; изменяемое состояние перечитывается под блокировкой ниже.
         IF normalized_code IS NOT NULL THEN
             SELECT p.id INTO promo.id FROM promocodes p WHERE p.code=normalized_code;
             SELECT up.* INTO assignment FROM user_promocodes up
@@ -144,7 +144,7 @@ BEGIN
         IF normalized_code IS NOT NULL THEN
             SELECT p.* INTO promo FROM promocodes p WHERE p.id=assignment.promocode_id FOR SHARE;
         END IF;
-        -- Database wall clock, after all potentially blocking locks; never session CURRENT_DATE.
+        -- Время берётся по часам БД после ожидания всех блокировок, дата сеанса не используется.
         started := clock_timestamp();
         moscow_today := (started AT TIME ZONE 'Europe/Moscow')::date;
         IF client_row.birth_date > (moscow_today - interval '18 years')::date
@@ -176,10 +176,285 @@ BEGIN
         END IF;
         UPDATE vehicles v SET status='rented' WHERE v.id=vehicle_id;
     END IF;
-    -- Return only original start snapshots, including literal active after completion.
+    -- Ответ восстанавливает исходный старт, включая статус active после завершения поездки.
     RETURN QUERY SELECT trip.id,'active'::text,trip.start_time,trip.start_km,trip.start_fuel::smallint,
         trip.vehicle_id,trip.tariff_id,trip.billing_mode::text,trip.unit_rate::numeric,trip.discount_pct,
         coalesce((SELECT jsonb_agg(jsonb_build_object('service_id',rs.service_id,'unit_price',rs.unit_price)
                                   ORDER BY rs.service_id) FROM rental_services rs WHERE rs.rental_id=trip.id),'[]'::jsonb);
+END;
+$$;
+
+-- Режим меняет только владелец БД или явно уполномоченная служебная роль.
+CREATE TABLE IF NOT EXISTS payment_simulator_config (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    decline boolean NOT NULL DEFAULT false
+);
+INSERT INTO payment_simulator_config(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+REVOKE ALL ON payment_simulator_config FROM PUBLIC;
+
+-- Стандартное SQL-тело связывает таблицу при создании, исключая подмену search_path.
+-- Повышенные права позволяют только прочитать режим, но не изменить его.
+CREATE OR REPLACE FUNCTION simulate_payment(amount numeric) RETURNS text
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+BEGIN ATOMIC
+    SELECT CASE WHEN amount = 0 OR NOT decline THEN 'succeeded' ELSE 'failed' END
+    FROM payment_simulator_config WHERE singleton;
+END;
+
+CREATE OR REPLACE FUNCTION finish_rental(
+    actor_id bigint, rental_id bigint, end_km integer, end_fuel smallint, request_key uuid
+) RETURNS TABLE (
+    finished_rental_id bigint, status text, end_time timestamptz, final_km integer,
+    final_fuel smallint, distance_km integer, price numeric, payment_id bigint,
+    payment_status text, debt numeric, vehicle_status text, maintenance_id bigint
+)
+LANGUAGE plpgsql AS $$
+#variable_conflict use_variable
+DECLARE
+    client_row users%ROWTYPE;
+    trip rentals%ROWTYPE;
+    previous rentals%ROWTYPE;
+    car vehicles%ROWTYPE;
+    payment payments%ROWTYPE;
+    payload jsonb := jsonb_build_object('end_km',end_km,'end_fuel',end_fuel);
+    finished timestamptz;
+    total numeric;
+BEGIN
+    SELECT u.* INTO client_row FROM users u WHERE u.id=actor_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"actor_id"}';
+    END IF;
+    IF client_row.role <> 'client' THEN
+        RAISE EXCEPTION USING MESSAGE='FORBIDDEN', DETAIL='{"field":"actor_id"}';
+    END IF;
+    SELECT r.* INTO trip FROM rentals r WHERE r.id=rental_id AND r.user_id=actor_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"rental_id"}';
+    END IF;
+    IF request_key IS NULL THEN
+        RAISE EXCEPTION USING MESSAGE='REQUEST_KEY_REQUIRED', DETAIL='{"field":"request_key"}';
+    END IF;
+    SELECT r.* INTO previous FROM rentals r WHERE r.user_id=actor_id AND r.finish_key=request_key;
+    IF FOUND THEN
+        IF previous.id <> rental_id OR previous.finish_payload IS DISTINCT FROM payload THEN
+            RAISE EXCEPTION USING MESSAGE='KEY_REUSED', DETAIL='{"field":"request_key"}';
+        END IF;
+        trip := previous;
+    ELSE
+        -- До блокировки известен только ID машины; состояния перечитываются под блокировками.
+        SELECT v.* INTO car FROM vehicles v WHERE v.id=trip.vehicle_id FOR UPDATE;
+        SELECT r.* INTO trip FROM rentals r WHERE r.id=rental_id AND r.user_id=actor_id FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"rental_id"}';
+        END IF;
+        IF trip.status <> 'active' THEN
+            RAISE EXCEPTION USING MESSAGE='ALREADY_CLOSED', DETAIL='{"field":"rental_id"}';
+        END IF;
+        IF car.status <> 'rented' OR EXISTS(SELECT FROM maintenance m WHERE m.vehicle_id=car.id AND m.closed_at IS NULL) THEN
+            RAISE EXCEPTION USING MESSAGE='VEHICLE_UNAVAILABLE', DETAIL='{"field":"vehicle_id"}';
+        END IF;
+        IF end_km IS NULL OR end_km < greatest(trip.start_km,car.kilometrage) THEN
+            RAISE EXCEPTION USING MESSAGE='INVALID_ODOMETER', DETAIL='{"field":"end_km"}';
+        END IF;
+        IF end_fuel IS NULL OR end_fuel NOT BETWEEN 0 AND 100 THEN
+            RAISE EXCEPTION USING MESSAGE='INVALID_FUEL', DETAIL='{"field":"end_fuel"}';
+        END IF;
+        finished := clock_timestamp();
+        total := calculate_price(extract(epoch FROM finished-trip.start_time),end_km-trip.start_km,
+            trip.billing_mode,trip.unit_rate,trip.discount_pct,
+            coalesce((SELECT sum(rs.unit_price) FROM rental_services rs WHERE rs.rental_id=trip.id),0));
+        PERFORM set_config('app.actor_id',actor_id::text,true);
+        UPDATE rentals r SET status='completed',end_time=finished,end_km=finish_rental.end_km,
+            end_fuel=finish_rental.end_fuel,distance_km=finish_rental.end_km-r.start_km,
+            price=total,finish_key=request_key,finish_payload=payload WHERE r.id=trip.id RETURNING r.* INTO trip;
+        INSERT INTO payments(rental_id,amount,status,attempted_at,request_key)
+            VALUES(trip.id,total,simulate_payment(total),finished,request_key);
+        UPDATE vehicles v SET kilometrage=end_km,fuel_level=end_fuel,
+            status=CASE WHEN end_fuel < 15 THEN 'maintenance' ELSE 'available' END WHERE v.id=car.id;
+        IF end_fuel < 15 THEN
+            INSERT INTO maintenance(vehicle_id,source_rental_id,origin,reason,opened_at)
+                VALUES(car.id,trip.id,'auto_low_fuel','low_fuel',finished);
+        END IF;
+    END IF;
+    -- Исходный ответ не зависит от последующих оплат, заправок и поездок.
+    SELECT p.* INTO STRICT payment FROM payments p WHERE p.rental_id=trip.id AND p.request_key=trip.finish_key;
+    RETURN QUERY SELECT trip.id,'completed'::text,trip.end_time,trip.end_km,trip.end_fuel::smallint,
+        trip.distance_km,trip.price::numeric,payment.id,payment.status,
+        CASE WHEN payment.status='succeeded' THEN 0::numeric ELSE trip.price::numeric END,
+        CASE WHEN trip.end_fuel < 15 THEN 'maintenance' ELSE 'available' END,
+        (SELECT m.id FROM maintenance m WHERE m.source_rental_id=trip.id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION retry_payment(actor_id bigint, rental_id bigint, request_key uuid)
+RETURNS TABLE (payment_id bigint, paid_rental_id bigint, amount numeric, status text,
+               attempted_at timestamptz, debt numeric)
+LANGUAGE plpgsql AS $$
+#variable_conflict use_variable
+DECLARE
+    client_row users%ROWTYPE;
+    trip rentals%ROWTYPE;
+    payment payments%ROWTYPE;
+    owed numeric;
+BEGIN
+    SELECT u.* INTO client_row FROM users u WHERE u.id=actor_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"actor_id"}';
+    END IF;
+    IF client_row.role <> 'client' THEN
+        RAISE EXCEPTION USING MESSAGE='FORBIDDEN', DETAIL='{"field":"actor_id"}';
+    END IF;
+    SELECT r.* INTO trip FROM rentals r WHERE r.id=rental_id AND r.user_id=actor_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"rental_id"}';
+    END IF;
+    IF request_key IS NULL THEN
+        RAISE EXCEPTION USING MESSAGE='REQUEST_KEY_REQUIRED', DETAIL='{"field":"request_key"}';
+    END IF;
+    SELECT p.* INTO payment FROM payments p WHERE p.rental_id=rental_id AND p.request_key=request_key;
+    IF NOT FOUND THEN
+        IF trip.status <> 'completed' THEN
+            RAISE EXCEPTION USING MESSAGE='RENTAL_NOT_COMPLETED', DETAIL='{"field":"rental_id"}';
+        END IF;
+        owed := trip.price-coalesce((SELECT sum(p.amount) FROM payments p WHERE p.rental_id=trip.id AND p.status='succeeded'),0);
+        IF owed <= 0 THEN
+            RAISE EXCEPTION USING MESSAGE='ALREADY_PAID', DETAIL='{"field":"rental_id"}';
+        END IF;
+        PERFORM set_config('app.actor_id',actor_id::text,true);
+        INSERT INTO payments(rental_id,amount,status,attempted_at,request_key)
+            VALUES(trip.id,owed,simulate_payment(owed),clock_timestamp(),request_key) RETURNING * INTO payment;
+    END IF;
+    -- Каждая попытка списывает весь долг; failed сохраняет именно долг этой попытки.
+    RETURN QUERY SELECT payment.id,trip.id,payment.amount::numeric,payment.status,payment.attempted_at,
+        CASE WHEN payment.status='succeeded' THEN 0::numeric ELSE payment.amount::numeric END;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION open_maintenance(actor_id bigint, vehicle_id bigint, reason text, request_key uuid)
+RETURNS TABLE (maintenance_id bigint, selected_vehicle_id bigint, origin text, saved_reason text,
+               opened_at timestamptz, vehicle_status text)
+LANGUAGE plpgsql AS $$
+#variable_conflict use_variable
+DECLARE
+    actor users%ROWTYPE;
+    car vehicles%ROWTYPE;
+    job maintenance%ROWTYPE;
+    normalized_reason text := btrim(reason);
+BEGIN
+    SELECT u.* INTO actor FROM users u WHERE u.id=actor_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"actor_id"}';
+    END IF;
+    IF actor.role <> 'admin' THEN
+        RAISE EXCEPTION USING MESSAGE='FORBIDDEN', DETAIL='{"field":"actor_id"}';
+    END IF;
+    IF request_key IS NULL THEN
+        RAISE EXCEPTION USING MESSAGE='REQUEST_KEY_REQUIRED', DETAIL='{"field":"request_key"}';
+    END IF;
+    SELECT m.* INTO job FROM maintenance m WHERE m.opened_by=actor_id AND m.open_key=request_key;
+    IF FOUND THEN
+        IF job.vehicle_id IS DISTINCT FROM vehicle_id OR job.reason IS DISTINCT FROM normalized_reason THEN
+            RAISE EXCEPTION USING MESSAGE='KEY_REUSED', DETAIL='{"field":"request_key"}';
+        END IF;
+    ELSE
+        SELECT v.* INTO car FROM vehicles v WHERE v.id=vehicle_id FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"vehicle_id"}';
+        END IF;
+        -- Запрос с тем же ключом мог завершиться за время ожидания машины.
+        SELECT m.* INTO job FROM maintenance m WHERE m.opened_by=actor_id AND m.open_key=request_key;
+        IF FOUND THEN
+            IF job.vehicle_id IS DISTINCT FROM vehicle_id OR job.reason IS DISTINCT FROM normalized_reason THEN
+                RAISE EXCEPTION USING MESSAGE='KEY_REUSED', DETAIL='{"field":"request_key"}';
+            END IF;
+        ELSE
+            IF car.status <> 'available'
+               OR EXISTS(SELECT FROM rentals r WHERE r.vehicle_id=vehicle_id AND r.status='active')
+               OR EXISTS(SELECT FROM maintenance m WHERE m.vehicle_id=vehicle_id AND m.closed_at IS NULL) THEN
+                RAISE EXCEPTION USING MESSAGE='VEHICLE_UNAVAILABLE', DETAIL='{"field":"vehicle_id"}';
+            END IF;
+            IF normalized_reason IS NULL OR normalized_reason='' THEN
+                RAISE EXCEPTION USING MESSAGE='REASON_REQUIRED', DETAIL='{"field":"reason"}';
+            END IF;
+            PERFORM set_config('app.actor_id',actor_id::text,true);
+            INSERT INTO maintenance(vehicle_id,opened_by,origin,reason,opened_at,open_key)
+                VALUES(vehicle_id,actor_id,'manual',normalized_reason,clock_timestamp(),request_key) RETURNING * INTO job;
+            UPDATE vehicles v SET status='maintenance' WHERE v.id=vehicle_id;
+        END IF;
+    END IF;
+    RETURN QUERY SELECT job.id,job.vehicle_id,job.origin,job.reason,job.opened_at,'maintenance'::text;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION close_maintenance(
+    actor_id bigint, maintenance_id bigint, end_km integer, end_fuel smallint, request_key uuid
+) RETURNS TABLE (closed_maintenance_id bigint, vehicle_id bigint, closed_at timestamptz,
+                 close_km integer, close_fuel smallint, vehicle_status text)
+LANGUAGE plpgsql AS $$
+#variable_conflict use_variable
+DECLARE
+    actor users%ROWTYPE;
+    job maintenance%ROWTYPE;
+    previous maintenance%ROWTYPE;
+    car vehicles%ROWTYPE;
+BEGIN
+    SELECT u.* INTO actor FROM users u WHERE u.id=actor_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"actor_id"}';
+    END IF;
+    IF actor.role <> 'admin' THEN
+        RAISE EXCEPTION USING MESSAGE='FORBIDDEN', DETAIL='{"field":"actor_id"}';
+    END IF;
+    IF request_key IS NULL THEN
+        RAISE EXCEPTION USING MESSAGE='REQUEST_KEY_REQUIRED', DETAIL='{"field":"request_key"}';
+    END IF;
+    SELECT m.* INTO previous FROM maintenance m WHERE m.closed_by=actor_id AND m.close_key=request_key;
+    IF FOUND THEN
+        IF previous.id IS DISTINCT FROM maintenance_id OR previous.close_km IS DISTINCT FROM end_km
+           OR previous.close_fuel IS DISTINCT FROM end_fuel THEN
+            RAISE EXCEPTION USING MESSAGE='KEY_REUSED', DETAIL='{"field":"request_key"}';
+        END IF;
+        job := previous;
+    ELSE
+        SELECT m.* INTO job FROM maintenance m WHERE m.id=maintenance_id;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"maintenance_id"}';
+        END IF;
+        SELECT v.* INTO car FROM vehicles v WHERE v.id=job.vehicle_id FOR UPDATE;
+        SELECT m.* INTO job FROM maintenance m WHERE m.id=maintenance_id FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION USING MESSAGE='NOT_FOUND', DETAIL='{"field":"maintenance_id"}';
+        END IF;
+        -- Повтор проверяется снова после ожидания конкурентного закрытия.
+        SELECT m.* INTO previous FROM maintenance m WHERE m.closed_by=actor_id AND m.close_key=request_key;
+        IF FOUND THEN
+            IF previous.id IS DISTINCT FROM maintenance_id OR previous.close_km IS DISTINCT FROM end_km
+               OR previous.close_fuel IS DISTINCT FROM end_fuel THEN
+                RAISE EXCEPTION USING MESSAGE='KEY_REUSED', DETAIL='{"field":"request_key"}';
+            END IF;
+            job := previous;
+        ELSE
+            IF job.closed_at IS NOT NULL THEN
+                RAISE EXCEPTION USING MESSAGE='ALREADY_CLOSED', DETAIL='{"field":"maintenance_id"}';
+            END IF;
+            IF car.status <> 'maintenance' OR EXISTS(SELECT FROM rentals r WHERE r.vehicle_id=car.id AND r.status='active') THEN
+                RAISE EXCEPTION USING MESSAGE='VEHICLE_UNAVAILABLE', DETAIL='{"field":"vehicle_id"}';
+            END IF;
+            IF end_km IS NULL OR end_km < car.kilometrage THEN
+                RAISE EXCEPTION USING MESSAGE='INVALID_ODOMETER', DETAIL='{"field":"end_km"}';
+            END IF;
+            IF end_fuel IS NULL OR end_fuel NOT BETWEEN 0 AND 100 THEN
+                RAISE EXCEPTION USING MESSAGE='INVALID_FUEL', DETAIL='{"field":"end_fuel"}';
+            END IF;
+            IF end_fuel < 15 THEN
+                RAISE EXCEPTION USING MESSAGE='FUEL_TOO_LOW', DETAIL='{"field":"end_fuel"}';
+            END IF;
+            PERFORM set_config('app.actor_id',actor_id::text,true);
+            UPDATE maintenance m SET closed_by=actor_id,closed_at=clock_timestamp(),close_key=request_key,
+                close_km=end_km,close_fuel=end_fuel WHERE m.id=maintenance_id RETURNING m.* INTO job;
+            UPDATE vehicles v SET status='available',kilometrage=end_km,fuel_level=end_fuel WHERE v.id=car.id;
+        END IF;
+    END IF;
+    RETURN QUERY SELECT job.id,job.vehicle_id,job.closed_at,job.close_km,job.close_fuel::smallint,'available'::text;
 END;
 $$;
