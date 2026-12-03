@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT / "scripts"))
 from db import SQL, run
 from reports import report_sql
+from migrate import MIGRATIONS
 
 
 @pytest.fixture
@@ -16,7 +17,7 @@ def check():
         name = "stage_test_" + uuid.uuid4().hex
         files = ["01_schema.sql","02_constraints.sql"]
         if migrated:
-            files += ["05_migration.sql","07_views.sql"]
+            files = MIGRATIONS
         script = "\n".join((SQL / f).read_text(encoding="utf-8") for f in files)
         data = (ROOT / "tests/control.sql").read_text(encoding="utf-8") if controls else ""
         return run(f"BEGIN; CREATE SCHEMA {name}; SET LOCAL search_path={name};\n"
