@@ -7,14 +7,21 @@ MIGRATIONS = (
 )
 
 
+FUNCTION_UPDATES = (("08_functions.sql:start_rental_v1", "08_functions.sql"),)
+
+
 def migrate():
     lock = "SELECT pg_advisory_xact_lock(7812510601);"
     steps = [lock, """CREATE TABLE IF NOT EXISTS schema_migrations (
         version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp);"""]
-    for filename in MIGRATIONS:
-        steps += [f"SELECT NOT EXISTS(SELECT FROM schema_migrations WHERE version='{filename}') AS pending \\gset",
+    # Version 08 was already deployed before start_rental existed. Reapply its
+    # replaceable functions once, with a separate ledger entry, without DDL/data replay.
+    versions = [(filename, filename) for filename in MIGRATIONS]
+    versions.extend(FUNCTION_UPDATES)
+    for version, filename in versions:
+        steps += [f"SELECT NOT EXISTS(SELECT FROM schema_migrations WHERE version='{version}') AS pending \\gset",
                   "\\if :pending", (SQL / filename).read_text(encoding="utf-8"),
-                  f"INSERT INTO schema_migrations(version) VALUES ('{filename}');", "\\endif"]
+                  f"INSERT INTO schema_migrations(version) VALUES ('{version}');", "\\endif"]
     run(transaction("\n".join(steps)))
 
 
