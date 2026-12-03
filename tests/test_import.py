@@ -3,7 +3,7 @@ import uuid
 import pytest
 from db import run
 from import_vehicles import import_csv, HEADER
-from migrate import MIGRATIONS, migrate
+from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
 
 
 def test_import_commit_rollback_and_repeat_migration(tmp_path, monkeypatch):
@@ -26,6 +26,6 @@ def test_import_commit_rollback_and_repeat_migration(tmp_path, monkeypatch):
         migrate()
         assert run("SELECT status FROM vehicles ORDER BY fuel_level;",tuples=True).splitlines()==["maintenance","available"]
         assert run("SELECT reason FROM maintenance;",tuples=True).strip()=="low_fuel"
-        assert run("SELECT count(*) FROM schema_migrations;",tuples=True).strip()==str(len(MIGRATIONS))
+        assert run("SELECT count(*) FROM schema_migrations;",tuples=True).strip()==str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
     finally:
         run(f"DROP SCHEMA {schema} CASCADE;")

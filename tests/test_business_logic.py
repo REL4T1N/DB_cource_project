@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from db import SQL, run
 from conftest import ROOT
-from migrate import MIGRATIONS, migrate
+from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
 
 
 @pytest.mark.parametrize('seconds,km,mode,rate,discount,services,expected', [
@@ -146,7 +146,7 @@ def test_upgrade_repeat_migration_and_actor_scope(monkeypatch):
         migrate()
         migrate()
         assert run(history_sql, tuples=True) == original_history
-        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == '7'
+        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
         assert run('SELECT count(*) FROM audit_log;', tuples=True).strip() == '0'
         assert run('SELECT count(*) FROM rentals;', tuples=True).strip() == '3'
         assert run("BEGIN; SET LOCAL app.actor_id='2'; UPDATE vehicles SET kilometrage=61; COMMIT;"
