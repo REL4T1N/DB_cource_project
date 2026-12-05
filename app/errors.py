@@ -30,6 +30,14 @@ def install_error_handlers(app):
 
     @app.exception_handler(psycopg.Error)
     async def database_error_handler(request, error):
+        verification_codes = {
+            "NOT_FOUND": 404, "DRIVER_NOT_ELIGIBLE": 403,
+            "ACTIVE_RENTAL": 409, "LICENSE_ALREADY_USED": 409, "REVIEW_CHANGED": 409,
+            "INVALID_LICENSE": 422, "INVALID_REVIEW": 422,
+        }
+        if error.sqlstate == "P0001" and error.diag.message_primary in verification_codes:
+            code = error.diag.message_primary
+            return JSONResponse(status_code=verification_codes[code], content={"code": code})
         if error.sqlstate == "P0001" and error.diag.message_primary == "FORBIDDEN":
             return JSONResponse(status_code=403, content={"code": "FORBIDDEN"})
         if error.sqlstate == "P0001" and error.diag.message_primary == "INVALID_QUERY":

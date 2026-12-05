@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, Query
 
 from app.administration import Administration
 from app.dependencies import admin_user, get_administration
-from app.schemas import Error, ValidationErrorResponse, VerificationPage, VerificationQuery
+from app.schemas import (Error, NoQuery, PositiveId, ValidationErrorResponse, VerificationCard,
+                         VerificationDecision, VerificationDecisionRequest, VerificationPage, VerificationQuery)
 
 
 router = APIRouter(prefix="/admin", tags=["Администрирование"])
@@ -18,3 +19,24 @@ def verifications(user: Annotated[dict, Depends(admin_user)],
                   query: Annotated[VerificationQuery, Query()],
                   administration: Annotated[Administration, Depends(get_administration)]):
     return administration.verifications(user["id"], query)
+
+
+@router.get("/verifications/{user_id}", response_model=VerificationCard,
+            summary="Открыть карточку поданной заявки",
+            responses={401: {"model": Error}, 403: {"model": Error}, 404: {"model": Error},
+                       422: {"model": ValidationErrorResponse}, 500: {"model": Error}})
+def verification_card(user: Annotated[dict, Depends(admin_user)], user_id: PositiveId,
+                      query: Annotated[NoQuery, Query()],
+                      administration: Annotated[Administration, Depends(get_administration)]):
+    return administration.verification_card(user["id"], user_id)
+
+
+@router.post("/verifications/{user_id}/decision", response_model=VerificationDecision,
+             summary="Одобрить или отклонить текущую версию заявки",
+             responses={401: {"model": Error}, 403: {"model": Error}, 404: {"model": Error},
+                        409: {"model": Error}, 422: {"model": ValidationErrorResponse | Error},
+                        500: {"model": Error}, 503: {"model": Error}})
+def decide_verification(user: Annotated[dict, Depends(admin_user)], user_id: PositiveId,
+                        body: VerificationDecisionRequest,
+                        administration: Annotated[Administration, Depends(get_administration)]):
+    return administration.decide(user["id"], user_id, body)

@@ -1,11 +1,11 @@
 from datetime import date, datetime
 from decimal import Decimal
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from email_validator import EmailNotValidError, validate_email
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 class Input(BaseModel):
@@ -154,3 +154,107 @@ class VerificationPage(BaseModel):
     limit: int
     offset: int
     total: int
+
+
+def identifier(value):
+    if isinstance(value, str):
+        if not re.fullmatch(r"[0-9]+", value):
+            raise ValueError("Use a positive decimal identifier")
+        try:
+            return int(value)
+        except ValueError:
+            raise ValueError("Identifier is outside the allowed range") from None
+    if type(value) is not int:
+        raise ValueError("Use an integer identifier")
+    return value
+
+
+PositiveId = Annotated[int, BeforeValidator(identifier), Field(ge=1, le=2**63 - 1)]
+
+
+class DrivingLicenseRequest(Input):
+    driving_license_id: str = Field(repr=False, examples=["DEMO-LICENSE-01"])
+    issue_date: date = Field(examples=["2020-01-01"])
+    expiration_date: date = Field(examples=["2030-01-01"])
+    categories: list[str] = Field(min_length=1, examples=[["B"]])
+
+    @field_validator("driving_license_id")
+    @classmethod
+    def nonempty_number(cls, value):
+        value = value.strip()
+        if not value or "\x00" in value:
+            raise ValueError("License number must not be empty or contain NUL")
+        return value
+
+    @field_validator("issue_date", "expiration_date", mode="before")
+    @classmethod
+    def iso_date(cls, value):
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("Date must use YYYY-MM-DD")
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Invalid date") from None
+
+    @field_validator("categories")
+    @classmethod
+    def unique_categories(cls, values):
+        if any(not re.fullmatch(r"[A-Z][A-Z0-9]*", value) for value in values):
+            raise ValueError("Invalid license category")
+        if len(set(values)) != len(values):
+            raise ValueError("Categories must be unique")
+        return sorted(values)
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+        if not (self.issue_date <= today <= self.expiration_date) or self.expiration_date <= self.issue_date:
+            raise ValueError("License must be valid today with expiration after issue")
+        return self
+
+
+class VerificationDecisionRequest(Input):
+    decision: Literal["approve", "reject"]
+    expected_version: int = Field(ge=0, le=2**31 - 1)
+    reason: str | None = Field(default=None, repr=False)
+
+    @field_validator("reason")
+    @classmethod
+    def valid_reason(cls, value):
+        if value is not None and "\x00" in value:
+            raise ValueError("Reason must not contain NUL")
+        return value
+
+    @model_validator(mode="after")
+    def rejection_reason(self):
+        if self.reason is not None:
+            self.reason = self.reason.strip() or None
+        if self.decision == "reject" and self.reason is None:
+            raise ValueError("A rejection reason is required")
+        return self
+
+
+class DrivingLicense(BaseModel):
+    driving_license_id: str = Field(repr=False)
+    issue_date: date
+    expiration_date: date
+    categories: list[str]
+
+
+class VerificationCard(VerificationSummary):
+    phone: str
+    email: str
+    decision_by: int | None
+    decision_at: datetime | None
+    decision_reason: str | None = Field(repr=False)
+    driving_license: DrivingLicense
+
+
+class VerificationDecision(BaseModel):
+    id: int
+    verification_status: Literal["verified", "rejected"]
+    review_version: int
+    review_submitted_at: datetime
+    decision_by: int
+    decision_at: datetime
+    decision_reason: str | None = Field(repr=False)

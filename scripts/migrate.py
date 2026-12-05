@@ -9,6 +9,7 @@ MIGRATIONS = (
     "08_functions.sql", "09_triggers.sql", "10_audit.sql", "11_indexes.sql",
     "15_accounts.sql",
     "17_administration.sql",
+    "19_verifications.sql",
 )
 
 

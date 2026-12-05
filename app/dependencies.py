@@ -43,3 +43,11 @@ def admin_user(user: Annotated[dict, Depends(current_user)]):
     if user["role"] != "admin":
         raise ApiError(403, "FORBIDDEN")
     return user
+
+
+def document_user(user: Annotated[dict, Depends(current_user)]):
+    if user["role"] != "client":
+        raise ApiError(403, "FORBIDDEN")
+    if user["verification_status"] == "blocked":
+        raise ApiError(403, "DRIVER_NOT_ELIGIBLE")
+    return user

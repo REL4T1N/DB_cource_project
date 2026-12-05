@@ -3,6 +3,8 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from app.database import call_function
+
 
 class Accounts:
     def __init__(self, settings):
@@ -26,6 +28,13 @@ class Accounts:
 
     def profile(self, user_id):
         return self._call("get_user_profile", (user_id,))
+
+    def submit_license(self, actor_id, request):
+        result = call_function(self.settings, "submit_driving_license", (
+            actor_id, request.driving_license_id, request.issue_date, request.expiration_date,
+            request.categories))
+        profile = result["profile"]
+        return {**profile, "next_action": next_action(profile)}
 
 
 def next_action(profile):
