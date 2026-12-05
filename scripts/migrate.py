@@ -10,6 +10,7 @@ MIGRATIONS = (
     "15_accounts.sql",
     "17_administration.sql",
     "19_verifications.sql",
+    "21_rental_catalog.sql",
 )
 
 

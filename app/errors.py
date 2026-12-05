@@ -30,14 +30,27 @@ def install_error_handlers(app):
 
     @app.exception_handler(psycopg.Error)
     async def database_error_handler(request, error):
-        verification_codes = {
+        business_codes = {
             "NOT_FOUND": 404, "DRIVER_NOT_ELIGIBLE": 403,
             "ACTIVE_RENTAL": 409, "LICENSE_ALREADY_USED": 409, "REVIEW_CHANGED": 409,
             "INVALID_LICENSE": 422, "INVALID_REVIEW": 422,
+            "TARIFF_NOT_FOUND": 404,
+            "OUTSTANDING_DEBT": 409, "VEHICLE_UNAVAILABLE": 409,
+            "TARIFF_UNAVAILABLE": 409, "KEY_REUSED": 409,
+            "TARIFF_REQUIRED": 422, "REQUEST_KEY_REQUIRED": 422,
+            "INVALID_SERVICES": 422, "DUPLICATE_SERVICES": 422, "INVALID_PROMOCODE": 422,
         }
-        if error.sqlstate == "P0001" and error.diag.message_primary in verification_codes:
+        if error.sqlstate == "P0001" and error.diag.message_primary in business_codes:
             code = error.diag.message_primary
-            return JSONResponse(status_code=verification_codes[code], content={"code": code})
+            content = {"code": code}
+            try:
+                field = json.loads(error.diag.message_detail or "{}").get("field")
+                if field in {"actor_id", "vehicle_id", "tariff_id", "service_ids", "promo_code",
+                             "request_key", "verification_status", "driving_license", "rental_id"}:
+                    content["field"] = field
+            except (ValueError, AttributeError):
+                pass
+            return JSONResponse(status_code=business_codes[code], content=content)
         if error.sqlstate == "P0001" and error.diag.message_primary == "FORBIDDEN":
             return JSONResponse(status_code=403, content={"code": "FORBIDDEN"})
         if error.sqlstate == "P0001" and error.diag.message_primary == "INVALID_QUERY":

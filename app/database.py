@@ -1,8 +1,13 @@
-"""Readiness uses the same restricted LOGIN as subsequent HTTP operations."""
+"""Readiness and committed business operations use the restricted LOGIN."""
+import json
+import time
+from decimal import Decimal
+from functools import partial
+
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
-import time
+from psycopg.types.json import set_json_loads
 
 from app.errors import ApiError
 
@@ -21,6 +26,13 @@ def is_ready(settings):
         return False
 
 
+START_CONFLICTS = {
+    "rentals_user_id_start_key_key": "KEY_REUSED",
+    "one_active_client": "ACTIVE_RENTAL",
+    "one_active_vehicle": "VEHICLE_UNAVAILABLE",
+}
+
+
 def call_function(settings, name, parameters):
     """Commit the entire operation; replay only transactions PostgreSQL aborted."""
     statement = sql.SQL("SELECT * FROM {}.{}({})").format(
@@ -29,12 +41,19 @@ def call_function(settings, name, parameters):
     for attempt in range(3):
         try:
             with psycopg.connect(**settings.connection_kwargs(), row_factory=dict_row) as conn:
+                set_json_loads(partial(json.loads, parse_float=Decimal), conn)
                 conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
                 result = conn.execute(statement, parameters).fetchone()
             return result
         except psycopg.Error as error:
-            if error.sqlstate not in {"40001", "40P01"}:
+            conflict = (START_CONFLICTS.get(error.diag.constraint_name)
+                        if name == "start_rental" and error.sqlstate == "23505" else None)
+            if error.sqlstate not in {"40001", "40P01"} and conflict is None:
                 raise
             if attempt == 2:
+                if conflict is not None:
+                    field = {"KEY_REUSED": "request_key", "ACTIVE_RENTAL": "actor_id",
+                             "VEHICLE_UNAVAILABLE": "vehicle_id"}[conflict]
+                    raise ApiError(409, conflict, field=field) from None
                 raise ApiError(503, "TEMPORARILY_UNAVAILABLE") from None
             time.sleep(0.025 * (attempt + 1))

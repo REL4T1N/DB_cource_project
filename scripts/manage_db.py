@@ -84,7 +84,8 @@ def prepare_database(schema, password):
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
             for name in ("13_roles.sql", "14_runtime_roles.sql", "16_account_roles.sql",
-                         "18_administration_roles.sql", "20_verification_roles.sql"):
+                         "18_administration_roles.sql", "20_verification_roles.sql",
+                         "22_rental_catalog_roles.sql"):
                 conn.execute((ROOT / "sql" / name).read_text(encoding="utf-8"))
 
 
