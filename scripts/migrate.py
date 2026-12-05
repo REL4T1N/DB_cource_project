@@ -1,4 +1,7 @@
-from db import SQL, run, transaction
+if __package__:
+    from .db import SQL, run, transaction
+else:
+    from db import SQL, run, transaction
 
 
 MIGRATIONS = (
