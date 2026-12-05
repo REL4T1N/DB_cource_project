@@ -18,6 +18,7 @@ MIGRATIONS = (
     "31_brand_model_crud.sql",
     "33_vehicle_crud.sql",
     "35_offer_crud.sql",
+    "37_promocodes.sql",
 )
 
 
