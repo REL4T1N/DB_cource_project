@@ -30,8 +30,8 @@ class Unavailable(BaseModel):
 
 def create_app(settings=None):
     config = settings if settings is not None else Settings.from_env()
-    app = FastAPI(title="Каршеринг", version="0.7.0",
-                  description="Аккаунты, проверка документов, каталог, поездки, ТО и выручка")
+    app = FastAPI(title="Каршеринг", version="0.8.0",
+                  description="Аккаунты, каталог, поездки, ТО, платежи, выручка и долги")
     install_error_handlers(app)
     app.state.accounts = Accounts(config)
     app.state.tokens = Tokens(config)

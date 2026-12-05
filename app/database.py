@@ -40,6 +40,7 @@ FUNCTION_CONFLICTS = {
     },
     "open_maintenance": {"maintenance_opened_by_open_key_key": "KEY_REUSED"},
     "close_maintenance": {"maintenance_closed_by_close_key_key": "KEY_REUSED"},
+    "retry_payment": {"payments_rental_id_request_key_key": "KEY_REUSED"},
 }
 
 

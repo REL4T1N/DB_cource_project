@@ -86,7 +86,7 @@ def prepare_database(schema, password):
             for name in ("13_roles.sql", "14_runtime_roles.sql", "16_account_roles.sql",
                          "18_administration_roles.sql", "20_verification_roles.sql",
                          "22_rental_catalog_roles.sql", "24_revenue_report_roles.sql",
-                         "26_maintenance_roles.sql"):
+                         "26_maintenance_roles.sql", "28_current_debts_roles.sql"):
                 conn.execute((ROOT / "sql" / name).read_text(encoding="utf-8"))
 
 

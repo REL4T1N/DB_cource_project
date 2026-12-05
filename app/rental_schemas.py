@@ -165,6 +165,19 @@ class RentalFinish(BaseModel):
         'vehicle_status': 'available', 'maintenance_id': None}]}}
 
 
+class PaymentRetry(BaseModel):
+    payment_id: int
+    rental_id: int
+    amount: Money
+    status: Literal['failed', 'succeeded']
+    attempted_at: AwareDatetime
+    debt: Money
+
+    model_config = {'json_schema_extra': {'examples': [{
+        'payment_id': 8, 'rental_id': 42, 'amount': '99.90', 'status': 'succeeded',
+        'attempted_at': '2026-12-05T13:00:00+03:00', 'debt': '0.00'}]}}
+
+
 class Payment(BaseModel):
     id: int
     amount: Money

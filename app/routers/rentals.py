@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 
 from app.dependencies import current_user
 from app.errors import ApiError
-from app.rental_schemas import (AvailableVehicle, FinishRentalRequest, Page, RentalCard, RentalFinish, RentalQuery, RentalStart,
+from app.rental_schemas import (AvailableVehicle, FinishRentalRequest, Page, PaymentRetry, RentalCard, RentalFinish, RentalQuery, RentalStart,
                                 Service, ServiceQuery, StartRentalRequest, Tariff, TariffQuery, VehicleQuery)
 from app.schemas import Error, NoQuery, PositiveId, ValidationErrorResponse
 
@@ -56,6 +56,24 @@ def finish(id: PositiveId, user: User, store: Store, body: FinishRentalRequest,
     if user['role'] != 'client':
         raise ApiError(403, 'FORBIDDEN')
     return store.finish(user['id'], id, body, key)
+
+
+async def no_payment_body(request: Request):
+    if await request.body():
+        raise RequestValidationError([{'loc': ('body',), 'type': 'extra_forbidden',
+                                       'msg': 'This operation does not accept a request body'}])
+
+
+@router.post('/rentals/{id}/payments', status_code=201, response_model=PaymentRetry,
+             summary='Погасить долг по своей поездке',
+             description='Без тела запроса. Обязателен UUID Idempotency-Key. Отказ оплаты возвращает 201 с failed; '
+                         'повтор ключа возвращает исходную попытку, новый ключ после оплаты — 409 ALREADY_PAID.')
+def retry_payment(id: PositiveId, user: User, store: Store,
+                  key: Annotated[UUID, Header(alias='Idempotency-Key', examples=['d46e5205-1100-4111-9000-000000000004'])],
+                  query: Annotated[NoQuery, Query()], body: Annotated[None, Depends(no_payment_body)]):
+    if user['role'] != 'client':
+        raise ApiError(403, 'FORBIDDEN')
+    return store.retry_payment(user['id'], id, key)
 
 
 @router.get('/rentals', response_model=Page[RentalCard], summary='Открыть историю поездок')

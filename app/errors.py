@@ -41,6 +41,7 @@ def install_error_handlers(app):
             "INVALID_SERVICES": 422, "DUPLICATE_SERVICES": 422, "INVALID_PROMOCODE": 422,
             "ALREADY_CLOSED": 409, "INVALID_ODOMETER": 422, "INVALID_FUEL": 422,
             "FUEL_TOO_LOW": 409, "REASON_REQUIRED": 422,
+            "RENTAL_NOT_COMPLETED": 409, "ALREADY_PAID": 409,
         }
         if error.sqlstate == "P0001" and error.diag.message_primary in business_codes:
             code = error.diag.message_primary

@@ -332,7 +332,7 @@ def test_report_access_and_unimplemented_ids(workspace):
     ws = workspace
     assert ws.client.get('/reports/4', params=PERIOD).status_code == 401
     assert revenue(ws, headers=ws.client_headers).status_code == 403
-    for report_id in (1, 2, 3, 5, 6, 7, 8, 9, 10):
+    for report_id in (1, 2, 3, 5, 6, 7, 8, 10):
         assert revenue(ws, params={}, report_id=report_id).status_code == 404
 
 
@@ -388,6 +388,7 @@ def test_openapi_exposes_finish_receipt_and_revenue_contracts(workspace):
     assert set(operation['responses']) >= {'200', '401', '403', '404', '409', '422', '500', '503'}
     report = document['paths']['/reports/{report_id}']['get']
     assert report['security'] == [{'BearerAuth': []}]
-    assert {p['name'] for p in report['parameters'] if p['required']} == {'report_id', 'from', 'to'}
+    assert {p['name'] for p in report['parameters'] if p['required']} == {'report_id'}
+    assert {'from', 'to'} <= {p['name'] for p in report['parameters']}
     assert document['components']['schemas']['RentalFinish']['examples']
     assert document['components']['schemas']['RevenueReport']['examples']

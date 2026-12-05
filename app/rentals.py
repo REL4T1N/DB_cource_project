@@ -90,6 +90,11 @@ class Rentals:
             filters.append(('start_time<%s', query.to_time))
         return self._page('v_rental_cards', query, filters)
 
+    def retry_payment(self, actor_id, rental_id, key):
+        result = call_function(self.settings, 'retry_payment', (actor_id, rental_id, key))
+        result['rental_id'] = result.pop('paid_rental_id')
+        return result
+
     def card(self, user, rental_id):
         statement = sql.SQL('SELECT * FROM {}.v_rental_cards WHERE id=%s').format(
             sql.Identifier(self.settings.schema))

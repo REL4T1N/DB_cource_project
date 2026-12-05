@@ -13,6 +13,7 @@ MIGRATIONS = (
     "21_rental_catalog.sql",
     "23_revenue_report.sql",
     "25_maintenance_reading.sql",
+    "27_current_debts.sql",
 )
 
 
