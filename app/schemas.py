@@ -258,3 +258,42 @@ class VerificationDecision(BaseModel):
     decision_by: int
     decision_at: datetime
     decision_reason: str | None = Field(repr=False)
+
+
+class BlockClientRequest(Input):
+    expected_version: int = Field(ge=0, le=2**31 - 1, examples=[2])
+    reason: str = Field(repr=False, examples=['Нарушение условий сервиса'])
+
+    @field_validator('reason')
+    @classmethod
+    def nonempty_reason(cls, value):
+        value = value.strip()
+        if not value or '\x00' in value:
+            raise ValueError('Reason must not be empty or contain NUL')
+        return value
+
+
+class UnblockClientRequest(Input):
+    expected_version: int = Field(ge=0, le=2**31 - 1, examples=[3])
+
+
+class ClientAccessState(BaseModel):
+    id: int
+    verification_status: Literal['blocked', 'pending']
+    review_version: int
+    review_submitted_at: datetime | None
+    decision_by: int | None
+    decision_at: datetime | None
+    decision_reason: str | None = Field(repr=False)
+    has_driving_license: bool
+    next_action: Literal['contact_admin', 'wait_for_review', 'submit_license']
+
+    model_config = {'json_schema_extra': {'examples': [{
+        'id': 12, 'verification_status': 'blocked', 'review_version': 3,
+        'review_submitted_at': '2026-12-06T12:00:00+03:00', 'decision_by': 1,
+        'decision_at': '2026-12-06T13:00:00+03:00', 'decision_reason': 'Нарушение условий сервиса',
+        'has_driving_license': True, 'next_action': 'contact_admin'}, {
+        'id': 12, 'verification_status': 'pending', 'review_version': 4,
+        'review_submitted_at': '2026-12-06T14:00:00+03:00', 'decision_by': None,
+        'decision_at': None, 'decision_reason': None, 'has_driving_license': True,
+        'next_action': 'wait_for_review'}]}}

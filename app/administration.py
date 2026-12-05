@@ -4,6 +4,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from app.database import call_function
+from app.accounts import next_action
 
 
 class Administration:
@@ -23,3 +24,8 @@ class Administration:
     def decide(self, actor_id, user_id, request):
         return call_function(self.settings, "decide_verification", (
             actor_id, user_id, request.decision, request.expected_version, request.reason))["profile"]
+
+    def set_block(self, actor_id, user_id, request, *, blocked):
+        profile = call_function(self.settings, 'set_client_block', (
+            actor_id, user_id, request.expected_version, blocked, request.reason if blocked else None))['profile']
+        return {**profile, 'next_action': next_action(profile)}

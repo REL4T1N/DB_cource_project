@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, Query
 
 from app.administration import Administration
 from app.dependencies import admin_user, get_administration
-from app.schemas import (Error, NoQuery, PositiveId, ValidationErrorResponse, VerificationCard,
+from app.schemas import (BlockClientRequest, ClientAccessState, Error, NoQuery, PositiveId,
+                         UnblockClientRequest, ValidationErrorResponse, VerificationCard,
                          VerificationDecision, VerificationDecisionRequest, VerificationPage, VerificationQuery)
 
 
@@ -40,3 +41,29 @@ def decide_verification(user: Annotated[dict, Depends(admin_user)], user_id: Pos
                         body: VerificationDecisionRequest,
                         administration: Annotated[Administration, Depends(get_administration)]):
     return administration.decide(user["id"], user_id, body)
+
+
+@router.post('/users/{id}/block', response_model=ClientAccessState,
+             summary='Заблокировать клиента с указанием причины',
+             description='Только admin. expected_version берётся из актуального профиля/карточки. '
+                         'Блокировка разрешена из pending, verified и rejected; активная поездка сохраняется.',
+             responses={401: {'model': Error}, 403: {'model': Error}, 404: {'model': Error},
+                        409: {'model': Error}, 422: {'model': ValidationErrorResponse | Error},
+                        500: {'model': Error}, 503: {'model': Error}})
+def block_client(id: PositiveId, user: Annotated[dict, Depends(admin_user)], body: BlockClientRequest,
+                 query: Annotated[NoQuery, Query()],
+                 administration: Annotated[Administration, Depends(get_administration)]):
+    return administration.set_block(user['id'], id, body, blocked=True)
+
+
+@router.post('/users/{id}/unblock', response_model=ClientAccessState,
+             summary='Разблокировать клиента и направить на повторную проверку',
+             description='Только admin. Только из blocked с актуальной expected_version. '
+                         'При наличии прав клиент возвращается в очередь pending, без прав ожидает их подачи.',
+             responses={401: {'model': Error}, 403: {'model': Error}, 404: {'model': Error},
+                        409: {'model': Error}, 422: {'model': ValidationErrorResponse | Error},
+                        500: {'model': Error}, 503: {'model': Error}})
+def unblock_client(id: PositiveId, user: Annotated[dict, Depends(admin_user)], body: UnblockClientRequest,
+                   query: Annotated[NoQuery, Query()],
+                   administration: Annotated[Administration, Depends(get_administration)]):
+    return administration.set_block(user['id'], id, body, blocked=False)

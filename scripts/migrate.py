@@ -14,6 +14,7 @@ MIGRATIONS = (
     "23_revenue_report.sql",
     "25_maintenance_reading.sql",
     "27_current_debts.sql",
+    "29_client_blocking.sql",
 )
 
 
