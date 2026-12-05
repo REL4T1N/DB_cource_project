@@ -5,7 +5,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.config import Settings
+from app.accounts import Accounts
 from app.database import is_ready
+from app.errors import install_error_handlers
+from app.routers.auth import router
+from app.security import Tokens
 
 
 class Health(BaseModel):
@@ -18,7 +22,12 @@ class Unavailable(BaseModel):
 
 def create_app(settings=None):
     config = settings if settings is not None else Settings.from_env()
-    app = FastAPI(title="Каршеринг", version="0.1.0", description="TB01: запуск и готовность БД")
+    app = FastAPI(title="Каршеринг", version="0.2.0",
+                  description="Регистрация, вход, профиль и готовность БД")
+    install_error_handlers(app)
+    app.state.accounts = Accounts(config)
+    app.state.tokens = Tokens(config)
+    app.include_router(router)
 
     @app.get("/health", response_model=Health, tags=["Состояние системы"],
              summary="Проверить подключение и версии миграций",
