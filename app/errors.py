@@ -52,7 +52,8 @@ def install_error_handlers(app):
                 field = json.loads(error.diag.message_detail or "{}").get("field")
                 if field in {"actor_id", "vehicle_id", "tariff_id", "service_ids", "promo_code",
                              "request_key", "verification_status", "driving_license", "rental_id",
-                             "end_km", "end_fuel", "maintenance_id", "reason", "brand_id", "name", "category"}:
+                             "end_km", "end_fuel", "maintenance_id", "reason", "brand_id", "name", "category",
+                             "model_id", "license_plate_number", "vin", "manufacture_year"}:
                     content["field"] = field
             except (ValueError, AttributeError):
                 pass
