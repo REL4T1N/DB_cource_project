@@ -116,3 +116,41 @@ class ValidationIssue(BaseModel):
 class ValidationErrorResponse(BaseModel):
     code: Literal["VALIDATION_ERROR"] = "VALIDATION_ERROR"
     errors: list[ValidationIssue]
+
+
+class PageQuery(Input):
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2**63 - 1)
+
+    @field_validator("limit", "offset", mode="before")
+    @classmethod
+    def decimal_integer(cls, value):
+        if isinstance(value, str):
+            if not re.fullmatch(r"[0-9]+", value):
+                raise ValueError("Use a nonnegative decimal integer")
+            try:
+                return int(value)
+            except ValueError:
+                raise ValueError("Integer is outside the allowed range") from None
+        return value
+
+
+class VerificationQuery(PageQuery):
+    status: Literal["pending", "verified", "rejected", "blocked"] = "pending"
+    sort: Literal["id", "-id", "review_submitted_at", "-review_submitted_at"] = "review_submitted_at"
+
+
+class VerificationSummary(BaseModel):
+    id: int
+    full_name: str
+    birth_date: date
+    verification_status: Literal["pending", "verified", "rejected", "blocked"]
+    review_version: int
+    review_submitted_at: datetime
+
+
+class VerificationPage(BaseModel):
+    items: list[VerificationSummary]
+    limit: int
+    offset: int
+    total: int

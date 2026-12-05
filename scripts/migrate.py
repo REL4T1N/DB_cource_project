@@ -8,6 +8,7 @@ MIGRATIONS = (
     "01_schema.sql", "02_constraints.sql", "05_migration.sql", "07_views.sql",
     "08_functions.sql", "09_triggers.sql", "10_audit.sql", "11_indexes.sql",
     "15_accounts.sql",
+    "17_administration.sql",
 )
 
 

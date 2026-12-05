@@ -21,6 +21,10 @@ def get_tokens(request: Request):
     return request.app.state.tokens
 
 
+def get_administration(request: Request):
+    return request.app.state.administration
+
+
 def current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     accounts: Annotated[Accounts, Depends(get_accounts)],
@@ -33,3 +37,9 @@ def current_user(
     if profile is None:
         raise ApiError(401, "INVALID_TOKEN", headers={"WWW-Authenticate": "Bearer"})
     return {**profile, "next_action": next_action(profile)}
+
+
+def admin_user(user: Annotated[dict, Depends(current_user)]):
+    if user["role"] != "admin":
+        raise ApiError(403, "FORBIDDEN")
+    return user
