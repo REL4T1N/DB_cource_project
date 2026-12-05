@@ -42,6 +42,8 @@ def install_error_handlers(app):
             "ALREADY_CLOSED": 409, "INVALID_ODOMETER": 422, "INVALID_FUEL": 422,
             "FUEL_TOO_LOW": 409, "REASON_REQUIRED": 422,
             "RENTAL_NOT_COMPLETED": 409, "ALREADY_PAID": 409,
+            "RESOURCE_EXISTS": 409, "RESOURCE_IN_USE": 409, "HISTORY_CONFLICT": 409,
+            "INVALID_REFERENCE": 422, "INVALID_RESOURCE": 422,
         }
         if error.sqlstate == "P0001" and error.diag.message_primary in business_codes:
             code = error.diag.message_primary
@@ -50,7 +52,7 @@ def install_error_handlers(app):
                 field = json.loads(error.diag.message_detail or "{}").get("field")
                 if field in {"actor_id", "vehicle_id", "tariff_id", "service_ids", "promo_code",
                              "request_key", "verification_status", "driving_license", "rental_id",
-                             "end_km", "end_fuel", "maintenance_id", "reason"}:
+                             "end_km", "end_fuel", "maintenance_id", "reason", "brand_id", "name", "category"}:
                     content["field"] = field
             except (ValueError, AttributeError):
                 pass

@@ -18,6 +18,8 @@ from app.reports import Reports
 from app.routers.reports import router as reports_router
 from app.maintenance import Maintenance
 from app.routers.maintenance import router as maintenance_router
+from app.catalog import Catalog
+from app.routers.catalog import router as catalog_router
 
 
 class Health(BaseModel):
@@ -30,7 +32,7 @@ class Unavailable(BaseModel):
 
 def create_app(settings=None):
     config = settings if settings is not None else Settings.from_env()
-    app = FastAPI(title="Каршеринг", version="0.9.0",
+    app = FastAPI(title="Каршеринг", version="0.10.0",
                   description="Аккаунты и допуск, каталог, поездки, ТО, платежи и отчёты")
     install_error_handlers(app)
     app.state.accounts = Accounts(config)
@@ -39,11 +41,13 @@ def create_app(settings=None):
     app.state.rentals = Rentals(config)
     app.state.reports = Reports(config)
     app.state.maintenance = Maintenance(config)
+    app.state.catalog = Catalog(config)
     app.include_router(router)
     app.include_router(admin_router)
     app.include_router(rentals_router)
     app.include_router(reports_router)
     app.include_router(maintenance_router)
+    app.include_router(catalog_router)
 
     @app.get("/health", response_model=Health, tags=["Состояние системы"],
              summary="Проверить подключение и версии миграций",
