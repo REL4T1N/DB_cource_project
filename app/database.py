@@ -32,6 +32,14 @@ START_CONFLICTS = {
     "one_active_vehicle": "VEHICLE_UNAVAILABLE",
 }
 
+FUNCTION_CONFLICTS = {
+    "start_rental": START_CONFLICTS,
+    "finish_rental": {
+        "rentals_user_id_finish_key_key": "KEY_REUSED",
+        "payments_rental_id_request_key_key": "KEY_REUSED",
+    },
+}
+
 
 def call_function(settings, name, parameters):
     """Commit the entire operation; replay only transactions PostgreSQL aborted."""
@@ -46,8 +54,8 @@ def call_function(settings, name, parameters):
                 result = conn.execute(statement, parameters).fetchone()
             return result
         except psycopg.Error as error:
-            conflict = (START_CONFLICTS.get(error.diag.constraint_name)
-                        if name == "start_rental" and error.sqlstate == "23505" else None)
+            conflict = (FUNCTION_CONFLICTS.get(name, {}).get(error.diag.constraint_name)
+                        if error.sqlstate == "23505" else None)
             if error.sqlstate not in {"40001", "40P01"} and conflict is None:
                 raise
             if attempt == 2:

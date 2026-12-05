@@ -139,6 +139,32 @@ class RentalStart(BaseModel):
         'service_snapshots': [{'service_id': 1, 'unit_price': '50.00'}]}]}}
 
 
+class FinishRentalRequest(Input):
+    end_km: int = Field(strict=True, ge=0, le=2**31 - 1, examples=[110])
+    end_fuel: int = Field(strict=True, ge=0, le=100, examples=[15])
+
+
+class RentalFinish(BaseModel):
+    rental_id: int
+    status: Literal['completed']
+    end_time: AwareDatetime
+    end_km: int
+    end_fuel: int
+    distance_km: int
+    price: Money
+    payment_id: int
+    payment_status: Literal['failed', 'succeeded']
+    debt: Money
+    vehicle_status: Literal['available', 'maintenance']
+    maintenance_id: int | None
+
+    model_config = {'json_schema_extra': {'examples': [{
+        'rental_id': 42, 'status': 'completed', 'end_time': '2026-12-05T12:10:00+03:00',
+        'end_km': 110, 'end_fuel': 15, 'distance_km': 10, 'price': '99.90',
+        'payment_id': 7, 'payment_status': 'succeeded', 'debt': '0.00',
+        'vehicle_status': 'available', 'maintenance_id': None}]}}
+
+
 class Payment(BaseModel):
     id: int
     amount: Money

@@ -69,6 +69,14 @@ class Rentals:
         result['tariff_id'] = result.pop('selected_tariff_id')
         return result
 
+    def finish(self, actor_id, rental_id, body, key):
+        result = call_function(self.settings, 'finish_rental', (
+            actor_id, rental_id, body.end_km, body.end_fuel, key))
+        result['rental_id'] = result.pop('finished_rental_id')
+        result['end_km'] = result.pop('final_km')
+        result['end_fuel'] = result.pop('final_fuel')
+        return result
+
     def history(self, user, query):
         filters = []
         if user['role'] != 'admin':

@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 
 from app.dependencies import current_user
 from app.errors import ApiError
-from app.rental_schemas import (AvailableVehicle, Page, RentalCard, RentalQuery, RentalStart,
+from app.rental_schemas import (AvailableVehicle, FinishRentalRequest, Page, RentalCard, RentalFinish, RentalQuery, RentalStart,
                                 Service, ServiceQuery, StartRentalRequest, Tariff, TariffQuery, VehicleQuery)
 from app.schemas import Error, NoQuery, PositiveId, ValidationErrorResponse
 
@@ -46,6 +46,16 @@ def start(user: User, store: Store, body: StartRentalRequest,
     if user['role'] != 'client':
         raise ApiError(403, 'FORBIDDEN')
     return store.start(user['id'], body, key)
+
+
+@router.post('/rentals/{id}/finish', response_model=RentalFinish, summary='Вернуть машину и получить чек',
+             description='UUID Idempotency-Key обязателен. Отказ оплаты возвращает 200 с долгом. '
+                         'Повтор с тем же ключом и показаниями возвращает исходный чек.')
+def finish(id: PositiveId, user: User, store: Store, body: FinishRentalRequest,
+           key: Annotated[UUID, Header(alias='Idempotency-Key', examples=['d46e5205-1100-4111-9000-000000000002'])]):
+    if user['role'] != 'client':
+        raise ApiError(403, 'FORBIDDEN')
+    return store.finish(user['id'], id, body, key)
 
 
 @router.get('/rentals', response_model=Page[RentalCard], summary='Открыть историю поездок')

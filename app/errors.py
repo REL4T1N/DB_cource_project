@@ -39,6 +39,7 @@ def install_error_handlers(app):
             "TARIFF_UNAVAILABLE": 409, "KEY_REUSED": 409,
             "TARIFF_REQUIRED": 422, "REQUEST_KEY_REQUIRED": 422,
             "INVALID_SERVICES": 422, "DUPLICATE_SERVICES": 422, "INVALID_PROMOCODE": 422,
+            "ALREADY_CLOSED": 409, "INVALID_ODOMETER": 422, "INVALID_FUEL": 422,
         }
         if error.sqlstate == "P0001" and error.diag.message_primary in business_codes:
             code = error.diag.message_primary
@@ -46,7 +47,8 @@ def install_error_handlers(app):
             try:
                 field = json.loads(error.diag.message_detail or "{}").get("field")
                 if field in {"actor_id", "vehicle_id", "tariff_id", "service_ids", "promo_code",
-                             "request_key", "verification_status", "driving_license", "rental_id"}:
+                             "request_key", "verification_status", "driving_license", "rental_id",
+                             "end_km", "end_fuel"}:
                     content["field"] = field
             except (ValueError, AttributeError):
                 pass
@@ -58,7 +60,7 @@ def install_error_handlers(app):
                 {"loc": ["query"], "type": "value_error", "msg": "Invalid query value"}]}
             try:
                 field = json.loads(error.diag.message_detail or "{}").get("field")
-                if field in {"limit", "offset", "status", "sort"}:
+                if field in {"limit", "offset", "status", "sort", "from", "to"}:
                     content["errors"][0]["loc"].append(field)
             except (ValueError, AttributeError):
                 pass

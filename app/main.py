@@ -14,6 +14,8 @@ from app.routers.admin import router as admin_router
 from app.security import Tokens
 from app.rentals import Rentals
 from app.routers.rentals import router as rentals_router
+from app.reports import Reports
+from app.routers.reports import router as reports_router
 
 
 class Health(BaseModel):
@@ -26,16 +28,18 @@ class Unavailable(BaseModel):
 
 def create_app(settings=None):
     config = settings if settings is not None else Settings.from_env()
-    app = FastAPI(title="Каршеринг", version="0.5.0",
-                  description="Аккаунты, проверка документов, каталог и старт поездки")
+    app = FastAPI(title="Каршеринг", version="0.6.0",
+                  description="Аккаунты, проверка документов, каталог, поездки и выручка")
     install_error_handlers(app)
     app.state.accounts = Accounts(config)
     app.state.tokens = Tokens(config)
     app.state.administration = Administration(config)
     app.state.rentals = Rentals(config)
+    app.state.reports = Reports(config)
     app.include_router(router)
     app.include_router(admin_router)
     app.include_router(rentals_router)
+    app.include_router(reports_router)
 
     @app.get("/health", response_model=Health, tags=["Состояние системы"],
              summary="Проверить подключение и версии миграций",
