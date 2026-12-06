@@ -19,6 +19,7 @@ MIGRATIONS = (
     "33_vehicle_crud.sql",
     "35_offer_crud.sql",
     "37_promocodes.sql",
+    "39_analytics_reports.sql",
 )
 
 

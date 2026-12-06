@@ -87,7 +87,7 @@ def prepare_database(schema, password):
                          "18_administration_roles.sql", "20_verification_roles.sql",
                          "22_rental_catalog_roles.sql", "24_revenue_report_roles.sql",
                          "26_maintenance_roles.sql", "28_current_debts_roles.sql",
-                         "30_client_blocking_roles.sql", "32_brand_model_roles.sql", "34_vehicle_roles.sql", "36_offer_roles.sql", "38_promocode_roles.sql"):
+                         "30_client_blocking_roles.sql", "32_brand_model_roles.sql", "34_vehicle_roles.sql", "36_offer_roles.sql", "38_promocode_roles.sql", "40_analytics_roles.sql"):
                 conn.execute((ROOT / "sql" / name).read_text(encoding="utf-8"))
 
 
@@ -98,14 +98,18 @@ def seed_demo(schema):
 
 def main():
     parser = argparse.ArgumentParser(description="Explicit database setup; never clears existing data")
-    parser.add_argument("command", choices=("migrate", "seed-demo"))
+    parser.add_argument("command", choices=("migrate", "seed-demo", "refresh-revenue"))
     args = parser.parse_args()
     try:
         schema = schema_name(os.environ.get("DB_SCHEMA", ""))
         if args.command == "migrate":
             prepare_database(schema, os.environ.get("API_DB_PASSWORD", ""))
-        else:
+        elif args.command == "seed-demo":
             seed_demo(schema)
+        else:
+            with psycopg.connect() as conn:
+                conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
+                conn.execute(sql.SQL("REFRESH MATERIALIZED VIEW {}.mv_monthly_revenue").format(sql.Identifier(schema)))
     except ConfigurationError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -113,7 +117,7 @@ def main():
         print("Database command failed. Check connectivity, operator privileges and schema state; "
               "seed-demo requires an empty migrated database. No data reset was performed.", file=sys.stderr)
         return 1
-    print("Database is prepared." if args.command == "migrate" else "Demo data generated.")
+    print("Database is prepared." if args.command == "migrate" else "Command completed.")
     return 0
 
 
