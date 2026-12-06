@@ -332,7 +332,7 @@ def test_report_access_and_unimplemented_ids(workspace):
     ws = workspace
     assert ws.client.get('/reports/4', params=PERIOD).status_code == 401
     assert revenue(ws, headers=ws.client_headers).status_code == 403
-    for report_id in (1, 2, 3, 5, 6, 7, 8, 10):
+    for report_id in (10, 11):
         assert revenue(ws, params={}, report_id=report_id).status_code == 404
 
 

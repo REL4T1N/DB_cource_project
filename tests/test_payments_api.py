@@ -300,4 +300,4 @@ def test_openapi_exposes_bodyless_payment_and_both_report_schemas(workspace):
     assert schemas['PaymentRetry']['examples'] and schemas['DebtReport']['examples']
     report = doc['paths']['/reports/{report_id}']['get']
     refs = report['responses']['200']['content']['application/json']['schema']['anyOf']
-    assert {r['$ref'].split('/')[-1] for r in refs} == {'RevenueReport', 'DebtReport'}
+    assert {r['$ref'].split('/')[-1] for r in refs} == {'RevenueReport', 'DebtReport', 'AnalyticsReport1', 'AnalyticsReport2', 'AnalyticsReport3', 'AnalyticsReport5', 'AnalyticsReport6', 'AnalyticsReport7', 'AnalyticsReport8'}
