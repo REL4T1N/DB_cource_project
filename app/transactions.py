@@ -1,12 +1,16 @@
 """Opt-in transaction foundation; not connected to the HTTP application yet."""
 from contextlib import contextmanager
+import time
 
 import psycopg
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.exc import DBAPIError
 
 from app.config import schema_name
 from app.orm import SCHEMA
+from app.database import FUNCTION_CONFLICTS
+from app.errors import ApiError
 
 
 def make_session_factory(settings):
@@ -40,3 +44,28 @@ def operation(session_factory, actor_id):
         session.execute(text("SELECT set_config('app.actor_id', :actor, true)"),
                         {'actor': str(actor_id)})
         yield session
+
+
+def run_operation(session_factory, actor_id, name, service, *args):
+    """Commit before returning; retry known conflicts as whole fresh transactions.
+
+    Other constraints and technical failures propagate after rollback. In
+    particular, an unexpected successful-payment uniqueness violation is not
+    masked as a business rejection. The idempotency key stays in args unchanged.
+    """
+    for attempt in range(3):
+        try:
+            with operation(session_factory, actor_id) as session:
+                result = service(session, actor_id, *args)
+            return result
+        except DBAPIError as error:
+            state = getattr(error.orig, 'sqlstate', None)
+            constraint = getattr(getattr(error.orig, 'diag', None), 'constraint_name', None)
+            conflict = FUNCTION_CONFLICTS.get(name, {}).get(constraint) if state == '23505' else None
+            if conflict is None and state not in {'40001', '40P01'}:
+                raise
+            if attempt == 2:
+                if conflict is not None:
+                    raise ApiError(409, conflict, field='request_key') from None
+                raise ApiError(503, 'TEMPORARILY_UNAVAILABLE') from None
+            time.sleep(0.025 * (attempt + 1))
