@@ -12,12 +12,11 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.database import START_CONFLICTS
-from app.transactions import operation
-
 from app.errors import ApiError
 from app.orm import (DrivingLicense, LicenseCategory, Maintenance, Model, Payment,
                      Promocode, Rental, RentalService, Service, Tariff, User,
                      UserPromocode, Vehicle)
+from app.transactions import operation
 
 
 def reject(code, field):
@@ -70,8 +69,9 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     if len(set(services)) != len(services):
         reject('DUPLICATE_SERVICES', 'service_ids')
     services.sort()
-    # PostgreSQL btrim(text) removes spaces, not arbitrary Unicode whitespace.
-    code = (promo_code.strip(' ').upper() or None) if promo_code is not None else None
+    # Preserve the database's collation/case rules (Python upper differs for ß),
+    # and btrim's space-only trimming. This is normalization, not a SQL service call.
+    code = session.scalar(select(func.nullif(func.upper(func.btrim(promo_code)), '')))
     payload = dict(vehicle_id=vehicle_id, tariff_id=tariff_id, service_ids=services, promo_code=code)
     trip = session.scalar(select(Rental).where(
         Rental.user_id == actor_id, Rental.start_key == request_key)
@@ -126,7 +126,8 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     started = session.scalar(select(func.clock_timestamp()))
     today = started.astimezone(ZoneInfo('Europe/Moscow')).date()
     # Match PostgreSQL's date - interval '18 years', including February 29.
-    adult_cutoff = today.replace(year=today.year - 18, day=min(today.day, 28)) if today.month == 2 else today.replace(year=today.year - 18)
+    cutoff_day = min(today.day, 28) if today.month == 2 else today.day
+    adult_cutoff = today.replace(year=today.year - 18, day=cutoff_day)
     if (client.birth_date > adult_cutoff or license_row is None
         or not license_row.issue_date <= today <= license_row.expiration_date
         or model.category not in categories):

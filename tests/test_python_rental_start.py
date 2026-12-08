@@ -188,7 +188,8 @@ def test_late_sql_failure_rolls_back_everything_and_key_can_retry(rental_databas
     assert call(factory, key)['status'] == 'active'
 
 
-def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_database):
+@pytest.mark.parametrize('same_client', [False, True])
+def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_database, same_client):
     factory, settings = rental_database
     execute(settings, """UPDATE users SET verification_status='verified' WHERE id=1;
         INSERT INTO driving_licenses(user_id,driving_license_id,issue_date,expiration_date)
@@ -197,6 +198,7 @@ def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_dat
         INSERT INTO user_promocodes(user_id,promocode_id,assigned_at) VALUES(1,1,now()-interval '1 hour');""")
     barrier, started, release = Barrier(2), Event(), Event()
     pids = []
+    shared_key = uuid4()
 
     def compete(actor):
         try:
@@ -207,7 +209,7 @@ def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_dat
                 assert cached.status == 'available' and user.role == 'client'
                 pids.append(session.scalar(text('SELECT pg_backend_pid()')))
                 barrier.wait(timeout=10)
-                result = start_rental(session, actor, 1, 1, [1, 2], 'SALE', uuid4())
+                result = start_rental(session, actor, 1, 1, [1, 2], 'SALE', shared_key if same_client else uuid4())
                 started.set()
                 assert release.wait(timeout=10)
             return result
@@ -215,7 +217,7 @@ def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_dat
             return error
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(compete, actor) for actor in (1, 2)]
+        futures = [pool.submit(compete, actor) for actor in ((2, 2) if same_client else (1, 2))]
         try:
             assert started.wait(timeout=10)
             deadline = time.monotonic() + 5
@@ -230,8 +232,12 @@ def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_dat
         results = [f.result(timeout=10) for f in futures]
     winners = [r for r in results if isinstance(r, dict)]
     losers = [r for r in results if isinstance(r, ApiError)]
-    assert len(winners) == len(losers) == 1
-    assert losers[0].code == 'VEHICLE_UNAVAILABLE'
+    if same_client:
+        assert len(winners) == 2 and not losers
+        assert winners[0] == winners[1]
+    else:
+        assert len(winners) == len(losers) == 1
+        assert losers[0].code == 'VEHICLE_UNAVAILABLE'
     assert len(set(pids)) == 2
     saved = state(settings)
     active = [r for r in saved['rentals'] if r['status'] == 'active']
@@ -260,6 +266,15 @@ def test_moscow_date_boundaries_and_empty_options(rental_database):
             assert result['start_fuel'] == 15 and result['discount_pct'] == 0
             assert result['service_snapshots'] == []
             savepoint.rollback()
+
+    # Python str.upper() and the database collation disagree on some Unicode.
+    # The request payload must retain SQL's normalization for existing keys.
+    execute(settings, "UPDATE promocodes SET code=upper('straße')")
+    key = uuid4()
+    result = call(factory, key, promo_code=' straße ')
+    normalized = execute(settings, "SELECT upper('straße') AS code")[0]['code']
+    assert result['discount_pct'] == 10
+    assert call(factory, key, promo_code=normalized) == result
 
 
 def test_retryable_database_conflicts_roll_back_whole_attempt(rental_database):

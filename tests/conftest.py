@@ -54,4 +54,3 @@ def orm_database():
                 factory.kw['bind'].dispose()
         finally:
             conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(name)))
-
