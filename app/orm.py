@@ -155,6 +155,12 @@ class Payment(Base):
     request_key = Column(UUID(as_uuid=True), nullable=False)
 
 
+class PaymentSimulatorConfig(Base):
+    __tablename__ = 'payment_simulator_config'
+    singleton = Column(Boolean, primary_key=True, server_default=text('true'))
+    decline = Column(Boolean, nullable=False, server_default=text('false'))
+
+
 class Promocode(Base):
     __tablename__ = 'promocodes'
     id = identity()

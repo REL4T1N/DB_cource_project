@@ -144,3 +144,13 @@ psql -c "SELECT license_plate_number, fuel_level, status FROM vehicles WHERE lic
 самостоятельной транзакции с ограниченными повторами конфликтов. HTTP продолжает
 использовать SQL. [Контракт и отличия](docs/business_logic.md#перенос-участника-2-на-python-этап-25).
 Сценарные проверки: `python -m pytest -q tests/test_python_rental_start.py`.
+
+### Возврат и оплата на Python (этап 3/5)
+
+Добавлены `app/rental_finish.py` и `app/payments.py`: атомарный возврат,
+повторная оплата долга и имитатор с существующей доверенной конфигурацией.
+Обёртки `run_finish_rental` и `run_retry_payment` возвращают результат после
+COMMIT и ограниченно повторяют известные конфликты в новых Session.
+[Контракт, блокировки и сценарии проверки](docs/p2_python_finish_payments.md).
+Сценарные и конкурентные проверки:
+`python -m pytest -q tests/test_python_finish_payments.py`.

@@ -23,7 +23,7 @@ def test_orm_matches_migrated_schema(orm_database):
     expected_tables = {
         'users', 'driving_licenses', 'license_categories', 'models', 'vehicles',
         'tariffs', 'services', 'rentals', 'rental_services', 'payments',
-        'promocodes', 'user_promocodes', 'maintenance',
+        'promocodes', 'user_promocodes', 'maintenance', 'payment_simulator_config',
     }
     tables = {mapper.local_table.name: mapper.local_table for mapper in Base.registry.mappers}
     assert tables.keys() == expected_tables
