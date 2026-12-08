@@ -9,11 +9,11 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.errors import ApiError
-from app.orm import Rental, RentalService, User, UserPromocode, Vehicle
+from app.orm import User, Vehicle
 from app.rental_start import run_start_rental, start_rental
 from app.transactions import operation
 from test_start_rental import SETUP
@@ -96,63 +96,62 @@ def test_success_matches_sql_snapshots_audit_and_replay(rental_database):
     assert state(settings) == before_replay
 
 
-def test_business_rejections_match_sql_and_leave_no_partial_rows(rental_database):
+@pytest.mark.parametrize('setup,changes,code,field', [
+    pytest.param('', dict(actor_id=999), 'NOT_FOUND', 'actor_id', id='missing-client'),
+    pytest.param("UPDATE users SET role='admin',verification_status=NULL WHERE id=2", {}, 'FORBIDDEN', 'actor_id', id='wrong-role'),
+    pytest.param('', dict(request_key=None), 'REQUEST_KEY_REQUIRED', 'request_key', id='missing-key'),
+    pytest.param('', dict(service_ids=[1, 1]), 'DUPLICATE_SERVICES', 'service_ids', id='duplicate-services'),
+    pytest.param('', dict(service_ids=[[1, 2]]), 'INVALID_SERVICES', 'service_ids', id='nested-services'),
+    pytest.param('', dict(service_ids=[None]), 'INVALID_SERVICES', 'service_ids', id='null-service'),
+    pytest.param('', dict(tariff_id=None), 'TARIFF_REQUIRED', 'tariff_id', id='missing-tariff'),
+    pytest.param("UPDATE users SET verification_status='blocked' WHERE id=2", {}, 'DRIVER_NOT_ELIGIBLE', 'verification_status', id='blocked-client'),
+    pytest.param("UPDATE users SET birth_date=(clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date-interval '18 years'+interval '1 day' WHERE id=2", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license', id='underage'),
+    pytest.param('DELETE FROM driving_licenses CASCADE', {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license', id='missing-license'),
+    pytest.param("UPDATE license_categories SET category='A'", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license', id='wrong-category'),
+    pytest.param("UPDATE driving_licenses SET issue_date=issue_date+2,expiration_date=expiration_date+2", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license', id='future-license'),
+    pytest.param("UPDATE driving_licenses SET issue_date=issue_date-10,expiration_date=issue_date", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license', id='expired-license'),
+    pytest.param('', dict(vehicle_id=999), 'NOT_FOUND', 'vehicle_id', id='missing-vehicle'),
+    pytest.param("UPDATE vehicles SET status='maintenance',fuel_level=14", {}, 'VEHICLE_UNAVAILABLE', 'vehicle_id', id='low-fuel'),
+    pytest.param("INSERT INTO maintenance(vehicle_id,origin,reason,opened_at) VALUES(1,'auto_low_fuel','low_fuel',now())", {}, 'VEHICLE_UNAVAILABLE', 'vehicle_id', id='open-maintenance'),
+    pytest.param('', dict(tariff_id=999), 'TARIFF_NOT_FOUND', 'tariff_id', id='unknown-tariff'),
+    pytest.param('UPDATE tariffs SET enabled=false', {}, 'TARIFF_UNAVAILABLE', 'tariff_id', id='disabled-tariff'),
+    pytest.param('UPDATE services SET enabled=false WHERE id=1', {}, 'INVALID_SERVICES', 'service_ids', id='disabled-service'),
+    pytest.param('', dict(service_ids=[999]), 'INVALID_SERVICES', 'service_ids', id='unknown-service'),
+    pytest.param('', dict(promo_code='unknown'), 'INVALID_PROMOCODE', 'promo_code', id='unknown-promo'),
+    pytest.param('DELETE FROM user_promocodes', {}, 'INVALID_PROMOCODE', 'promo_code', id='unassigned-promo'),
+    pytest.param('UPDATE promocodes SET enabled=false', {}, 'INVALID_PROMOCODE', 'promo_code', id='disabled-promo'),
+    pytest.param("UPDATE promocodes SET valid_from=clock_timestamp()+interval '1 hour'", {}, 'INVALID_PROMOCODE', 'promo_code', id='future-promo'),
+    pytest.param("UPDATE promocodes SET valid_until=clock_timestamp()-interval '1 second'", {}, 'INVALID_PROMOCODE', 'promo_code', id='expired-promo'),
+    pytest.param("UPDATE user_promocodes SET assigned_at=clock_timestamp()+interval '1 hour'", {}, 'INVALID_PROMOCODE', 'promo_code', id='future-assignment'),
+    pytest.param("UPDATE payments SET status='failed'", dict(actor_id=1), 'DRIVER_NOT_ELIGIBLE', 'verification_status', id='eligibility-before-debt'),
+    pytest.param("UPDATE users SET verification_status='verified' WHERE id=1; UPDATE payments SET status='failed'", dict(actor_id=1), 'OUTSTANDING_DEBT', 'actor_id', id='outstanding-debt'),
+])
+def test_business_rejections_match_sql_and_leave_no_partial_rows(
+        rental_database, setup, changes, code, field):
     factory, settings = rental_database
-    # Each scenario rolls back its setup as well as either implementation.
-    scenarios = [
-        ('', dict(actor_id=999), 'NOT_FOUND', 'actor_id'),
-        ("UPDATE users SET role='admin',verification_status=NULL WHERE id=2", {}, 'FORBIDDEN', 'actor_id'),
-        ('', dict(request_key=None), 'REQUEST_KEY_REQUIRED', 'request_key'),
-        ('', dict(service_ids=[1, 1]), 'DUPLICATE_SERVICES', 'service_ids'),
-        ('', dict(service_ids=[[1, 2]]), 'INVALID_SERVICES', 'service_ids'),
-        ('', dict(service_ids=[None]), 'INVALID_SERVICES', 'service_ids'),
-        ('', dict(tariff_id=None), 'TARIFF_REQUIRED', 'tariff_id'),
-        ("UPDATE users SET verification_status='blocked' WHERE id=2", {}, 'DRIVER_NOT_ELIGIBLE', 'verification_status'),
-        ("UPDATE users SET birth_date=(clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date-interval '18 years'+interval '1 day' WHERE id=2", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license'),
-        ('DELETE FROM driving_licenses CASCADE', {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license'),
-        ("UPDATE license_categories SET category='A'", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license'),
-        ("UPDATE driving_licenses SET issue_date=issue_date+2,expiration_date=expiration_date+2", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license'),
-        ("UPDATE driving_licenses SET issue_date=issue_date-10,expiration_date=issue_date", {}, 'DRIVER_NOT_ELIGIBLE', 'driving_license'),
-        ('', dict(vehicle_id=999), 'NOT_FOUND', 'vehicle_id'),
-        ("UPDATE vehicles SET status='maintenance',fuel_level=14", {}, 'VEHICLE_UNAVAILABLE', 'vehicle_id'),
-        ("INSERT INTO maintenance(vehicle_id,origin,reason,opened_at) VALUES(1,'auto_low_fuel','low_fuel',now())", {}, 'VEHICLE_UNAVAILABLE', 'vehicle_id'),
-        ('', dict(tariff_id=999), 'TARIFF_NOT_FOUND', 'tariff_id'),
-        ('UPDATE tariffs SET enabled=false', {}, 'TARIFF_UNAVAILABLE', 'tariff_id'),
-        ('UPDATE services SET enabled=false WHERE id=1', {}, 'INVALID_SERVICES', 'service_ids'),
-        ('', dict(service_ids=[999]), 'INVALID_SERVICES', 'service_ids'),
-        ('', dict(promo_code='unknown'), 'INVALID_PROMOCODE', 'promo_code'),
-        ('DELETE FROM user_promocodes', {}, 'INVALID_PROMOCODE', 'promo_code'),
-        ('UPDATE promocodes SET enabled=false', {}, 'INVALID_PROMOCODE', 'promo_code'),
-        ("UPDATE promocodes SET valid_from=clock_timestamp()+interval '1 hour'", {}, 'INVALID_PROMOCODE', 'promo_code'),
-        ("UPDATE promocodes SET valid_until=clock_timestamp()-interval '1 second'", {}, 'INVALID_PROMOCODE', 'promo_code'),
-        ("UPDATE user_promocodes SET assigned_at=clock_timestamp()+interval '1 hour'", {}, 'INVALID_PROMOCODE', 'promo_code'),
-        ("UPDATE payments SET status='failed'", dict(actor_id=1), 'DRIVER_NOT_ELIGIBLE', 'verification_status'),
-        ("UPDATE users SET verification_status='verified' WHERE id=1; UPDATE payments SET status='failed'", dict(actor_id=1), 'OUTSTANDING_DEBT', 'actor_id'),
-    ]
     baseline = state(settings)
-    for setup, changes, code, field in scenarios:
-        args = dict(actor_id=2, vehicle_id=1, tariff_id=1, service_ids=[2, 1], promo_code='SALE', request_key=uuid4())
-        args.update(changes)
-        with operation(factory, 2) as session:
-            outer = session.begin_nested()
-            if setup:
-                session.execute(text(setup))
-            sql_savepoint = session.begin_nested()
-            with pytest.raises(DBAPIError) as sql_error:
-                sql_start(session, args)
-            sql_savepoint.rollback()
-            assert sql_error.value.orig.diag.message_primary == code, changes
-            assert sql_error.value.orig.diag.message_detail == '{"field":"' + field + '"}'
-            before = {table: session.execute(text(f'SELECT * FROM {table} ORDER BY 1,2')).mappings().all()
-                      for table in baseline}
-            with pytest.raises(ApiError) as py_error:
-                start_rental(session, **args)
-            assert (py_error.value.code, py_error.value.field) == (code, field), (setup, changes)
-            after = {table: session.execute(text(f'SELECT * FROM {table} ORDER BY 1,2')).mappings().all()
-                     for table in baseline}
-            assert after == before, (setup, changes)
-            outer.rollback()
-        assert state(settings) == baseline, (setup, changes)
+    args = dict(actor_id=2, vehicle_id=1, tariff_id=1, service_ids=[2, 1], promo_code='SALE', request_key=uuid4())
+    args.update(changes)
+    with operation(factory, 2) as session:
+        outer = session.begin_nested()
+        if setup:
+            session.execute(text(setup))
+        sql_savepoint = session.begin_nested()
+        with pytest.raises(DBAPIError) as sql_error:
+            sql_start(session, args)
+        sql_savepoint.rollback()
+        assert sql_error.value.orig.diag.message_primary == code, changes
+        assert sql_error.value.orig.diag.message_detail == '{"field":"' + field + '"}'
+        before = {table: session.execute(text(f'SELECT * FROM {table} ORDER BY 1,2')).mappings().all()
+                  for table in baseline}
+        with pytest.raises(ApiError) as py_error:
+            start_rental(session, **args)
+        assert (py_error.value.code, py_error.value.field) == (code, field), (setup, changes)
+        after = {table: session.execute(text(f'SELECT * FROM {table} ORDER BY 1,2')).mappings().all()
+                 for table in baseline}
+        assert after == before, (setup, changes)
+        outer.rollback()
+    assert state(settings) == baseline, (setup, changes)
 
 
 def test_active_rental_and_consumed_promocode(rental_database):
@@ -251,22 +250,26 @@ def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_dat
     assert len(audits) == 1 and audits[0]['actor_id'] == active[0]['user_id']
 
 
-def test_moscow_date_boundaries_and_empty_options(rental_database):
+@pytest.mark.parametrize('license_dates', ['today,today+1', 'today-1,today'],
+                         ids=['issued-today', 'expires-today'])
+def test_moscow_date_boundaries_and_empty_options(rental_database, license_dates):
     factory, settings = rental_database
-    for license_dates in ('today,today+1', 'today-1,today'):
-        with operation(factory, 2) as session:
-            savepoint = session.begin_nested()
-            session.execute(text("SET LOCAL TIME ZONE 'Pacific/Honolulu'"))
-            session.execute(text("""UPDATE users SET birth_date=(clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date-interval '18 years' WHERE id=2;
-                UPDATE vehicles SET fuel_level=15;"""))
-            # Static expressions above cover both inclusive license endpoints.
-            session.execute(text(f"""WITH d AS (SELECT (clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date AS today)
-                UPDATE driving_licenses SET (issue_date,expiration_date)=(SELECT {license_dates} FROM d)"""))
-            result = start_rental(session, 2, 1, 1, None, ' ', uuid4())
-            assert result['start_fuel'] == 15 and result['discount_pct'] == 0
-            assert result['service_snapshots'] == []
-            savepoint.rollback()
+    with operation(factory, 2) as session:
+        savepoint = session.begin_nested()
+        session.execute(text("SET LOCAL TIME ZONE 'Pacific/Honolulu'"))
+        session.execute(text("""UPDATE users SET birth_date=(clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date-interval '18 years' WHERE id=2;
+            UPDATE vehicles SET fuel_level=15;"""))
+        # Static expressions above cover both inclusive license endpoints.
+        session.execute(text(f"""WITH d AS (SELECT (clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date AS today)
+            UPDATE driving_licenses SET (issue_date,expiration_date)=(SELECT {license_dates} FROM d)"""))
+        result = start_rental(session, 2, 1, 1, None, ' ', uuid4())
+        assert result['start_fuel'] == 15 and result['discount_pct'] == 0
+        assert result['service_snapshots'] == []
+        savepoint.rollback()
 
+
+def test_unicode_promocode_normalization_and_replay(rental_database):
+    factory, settings = rental_database
     # Python str.upper() and the database collation disagree on some Unicode.
     # The request payload must retain SQL's normalization for existing keys.
     execute(settings, "UPDATE promocodes SET code=upper('straße')")
@@ -277,34 +280,91 @@ def test_moscow_date_boundaries_and_empty_options(rental_database):
     assert call(factory, key, promo_code=normalized) == result
 
 
-def test_retryable_database_conflicts_roll_back_whole_attempt(rental_database):
+RETRY_CONFLICTS = [
+    pytest.param('23505', 'rentals_user_id_start_key_key', id='start-key'),
+    pytest.param('23505', 'one_active_client', id='active-client'),
+    pytest.param('23505', 'one_active_vehicle', id='active-vehicle'),
+    pytest.param('40001', '', id='serialization-failure'),
+    pytest.param('40P01', '', id='deadlock'),
+]
+
+
+def install_conflict_probe(settings, sqlstate, constraint, failures):
+    # A real database error at the final write; sequence increments survive rollback.
+    # All interpolated values are constants supplied by the test parametrization.
+    execute(settings, f"""CREATE SEQUENCE retry_probe;
+        CREATE FUNCTION retry_car() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF nextval('retry_probe') <= {failures} THEN
+                RAISE EXCEPTION USING ERRCODE='{sqlstate}', MESSAGE='injected conflict', CONSTRAINT='{constraint}';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER retry_car BEFORE UPDATE ON vehicles FOR EACH ROW EXECUTE FUNCTION retry_car();""")
+
+
+@pytest.mark.parametrize('sqlstate,constraint', RETRY_CONFLICTS)
+def test_retryable_database_conflicts_roll_back_whole_attempt(rental_database, sqlstate, constraint):
     factory, settings = rental_database
-    # Inject at the final write, after rental/services/promo were flushed.
-    # nextval is intentionally nontransactional so exactly the first attempt fails.
-    failures = [('23505', c) for c in ('rentals_user_id_start_key_key', 'one_active_client', 'one_active_vehicle')]
-    failures += [('40001', ''), ('40P01', '')]
-    for number, (sqlstate, constraint) in enumerate(failures):
-        execute(settings, f"""CREATE SEQUENCE retry_probe_{number};
-            CREATE OR REPLACE FUNCTION retry_car() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-                IF nextval('retry_probe_{number}')=1 THEN
-                    RAISE EXCEPTION USING ERRCODE='{sqlstate}', MESSAGE='injected conflict', CONSTRAINT='{constraint}';
-                END IF;
-                RETURN NEW;
-            END $$;
-            CREATE TRIGGER retry_car BEFORE UPDATE ON vehicles FOR EACH ROW EXECUTE FUNCTION retry_car();""")
-        before = state(settings)
-        key = uuid4()
-        result = call(factory, key, promo_code=None)
-        after = state(settings)
-        assert len(after['rentals']) == len(before['rentals']) + 1
-        assert len(after['rental_services']) == len(before['rental_services']) + 2
-        assert len(after['audit_log']) == len(before['audit_log']) + 2
-        assert after['user_promocodes'] == before['user_promocodes']
-        assert execute(settings, f'SELECT last_value FROM retry_probe_{number}')[0]['last_value'] == 2
-        assert call(factory, key, promo_code=None) == result
-        execute(settings, 'DROP TRIGGER retry_car ON vehicles')
-        execute(settings, 'SELECT * FROM finish_rental(2,%s,60,50::smallint,%s)', (result['rental_id'], uuid4()))
+    install_conflict_probe(settings, sqlstate, constraint, failures=1)
+    before = state(settings)
+    key = uuid4()
+    result = call(factory, key)
+    after = state(settings)
+    assert len(after['rentals']) == len(before['rentals']) + 1
+    assert len(after['rental_services']) == len(before['rental_services']) + 2
+    assert len(after['audit_log']) == len(before['audit_log']) + 2
+    assignment = after['user_promocodes'][0]
+    assert assignment['rental_id'] == result['rental_id']
+    assert assignment['used_at'] == result['start_time']
+    assert execute(settings, 'SELECT last_value FROM retry_probe')[0]['last_value'] == 2
+    assert call(factory, key) == result
+    assert state(settings) == after
+
+
+@pytest.mark.parametrize('sqlstate,constraint', RETRY_CONFLICTS)
+def test_retry_exhaustion_rolls_back_all_attempts(rental_database, sqlstate, constraint):
+    factory, settings = rental_database
+    install_conflict_probe(settings, sqlstate, constraint, failures=3)
+    before = state(settings)
+    key = uuid4()
+    with pytest.raises(ApiError) as error:
+        call(factory, key)
+    expected = {
+        'rentals_user_id_start_key_key': (409, 'KEY_REUSED', 'request_key'),
+        'one_active_client': (409, 'ACTIVE_RENTAL', 'actor_id'),
+        'one_active_vehicle': (409, 'VEHICLE_UNAVAILABLE', 'vehicle_id'),
+    }.get(constraint, (503, 'TEMPORARILY_UNAVAILABLE', None))
+    assert (error.value.status_code, error.value.code, error.value.field) == expected
+    assert execute(settings, 'SELECT last_value FROM retry_probe')[0]['last_value'] == 3
+    assert state(settings) == before
+    execute(settings, 'DROP TRIGGER retry_car ON vehicles')
+    result = call(factory, key)
+    assert result['status'] == 'active' and call(factory, key) == result
+
+
+def test_unrelated_unique_constraint_propagates_without_retry(rental_database):
+    factory, settings = rental_database
+    # Cause a genuine services_name_key violation, rather than a configured mock.
+    execute(settings, """CREATE SEQUENCE retry_probe;
+        CREATE FUNCTION duplicate_service() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM nextval('retry_probe');
+            INSERT INTO services(name,price) VALUES('Seat',1);
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER duplicate_service BEFORE UPDATE ON vehicles
+        FOR EACH ROW EXECUTE FUNCTION duplicate_service();""")
+    before = state(settings)
+    key = uuid4()
+    with pytest.raises(DBAPIError) as error:
+        call(factory, key)
+    assert error.value.orig.sqlstate == '23505'
+    assert error.value.orig.diag.constraint_name == 'services_name_key'
+    assert execute(settings, 'SELECT last_value FROM retry_probe')[0]['last_value'] == 1
+    assert state(settings) == before
+    execute(settings, 'DROP TRIGGER duplicate_service ON vehicles')
+    assert call(factory, key)['status'] == 'active'
 
 
 def test_catalog_is_refreshed_after_waiting_for_share_lock(rental_database):
