@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from app.errors import ApiError
 from app.orm import Rental, User, Vehicle
@@ -157,37 +157,105 @@ def test_zero_price_succeeds_under_decline_and_same_key_survives_switch(rental_d
     assert snapshot(settings) == saved
 
 
-def test_return_and_payment_guards_leave_complete_state_unchanged(rental_database):
+@pytest.mark.parametrize('action,changes,code,field,status', [
+    pytest.param(finish, {'actor_id': 1}, 'NOT_FOUND', 'rental_id', 404, id='finish-foreign-owner'),
+    pytest.param(pay, {'actor_id': 1}, 'NOT_FOUND', 'rental_id', 404, id='payment-foreign-owner'),
+    pytest.param(finish, {'actor_id': 999}, 'NOT_FOUND', 'actor_id', 404, id='finish-missing-actor'),
+    pytest.param(pay, {'actor_id': 999}, 'NOT_FOUND', 'actor_id', 404, id='payment-missing-actor'),
+    pytest.param(finish, {'request_key': None}, 'REQUEST_KEY_REQUIRED', 'request_key', 422, id='finish-missing-key'),
+    pytest.param(pay, {'request_key': None}, 'REQUEST_KEY_REQUIRED', 'request_key', 422, id='payment-missing-key'),
+    pytest.param(finish, {'end_km': 59}, 'INVALID_ODOMETER', 'end_km', 422, id='odometer-below-start'),
+    pytest.param(finish, {'end_km': None}, 'INVALID_ODOMETER', 'end_km', 422, id='odometer-missing'),
+    pytest.param(finish, {'end_fuel': -1}, 'INVALID_FUEL', 'end_fuel', 422, id='fuel-below-zero'),
+    pytest.param(finish, {'end_fuel': 101}, 'INVALID_FUEL', 'end_fuel', 422, id='fuel-above-hundred'),
+    pytest.param(finish, {'end_fuel': None}, 'INVALID_FUEL', 'end_fuel', 422, id='fuel-missing'),
+    pytest.param(pay, {}, 'RENTAL_NOT_COMPLETED', 'rental_id', 409, id='payment-active-rental'),
+])
+def test_return_and_payment_guards_leave_complete_state_unchanged(
+        rental_database, action, changes, code, field, status):
     factory, settings = rental_database
     trip = start(factory, settings)
     before = snapshot(settings)
-    for action, code, field, status in [
-        (lambda: finish(factory, trip, actor_id=1), 'NOT_FOUND', 'rental_id', 404),
-        (lambda: pay(factory, trip, actor_id=1), 'NOT_FOUND', 'rental_id', 404),
-        (lambda: finish(factory, trip, actor_id=999), 'NOT_FOUND', 'actor_id', 404),
-        (lambda: pay(factory, trip, actor_id=999), 'NOT_FOUND', 'actor_id', 404),
-        (lambda: finish(factory, trip, request_key=None), 'REQUEST_KEY_REQUIRED', 'request_key', 422),
-        (lambda: pay(factory, trip, request_key=None), 'REQUEST_KEY_REQUIRED', 'request_key', 422),
-        (lambda: finish(factory, trip, end_km=59), 'INVALID_ODOMETER', 'end_km', 422),
-        (lambda: finish(factory, trip, end_km=None), 'INVALID_ODOMETER', 'end_km', 422),
-        (lambda: finish(factory, trip, end_fuel=-1), 'INVALID_FUEL', 'end_fuel', 422),
-        (lambda: finish(factory, trip, end_fuel=101), 'INVALID_FUEL', 'end_fuel', 422),
-        (lambda: finish(factory, trip, end_fuel=None), 'INVALID_FUEL', 'end_fuel', 422),
-        (lambda: pay(factory, trip), 'RENTAL_NOT_COMPLETED', 'rental_id', 409),
-    ]:
-        rejected(code, action, field, status)
-        assert snapshot(settings) == before
+    rejected(code, lambda: action(factory, trip, **changes), field, status)
+    assert snapshot(settings) == before
+
+
+@pytest.mark.parametrize('action', [finish, pay], ids=['finish', 'payment'])
+def test_admin_cannot_return_or_pay_client_rental(rental_database, action):
+    factory, settings = rental_database
+    trip = start(factory, settings)
     execute(settings, "UPDATE users SET role='admin',verification_status=NULL WHERE id=2")
-    rejected('FORBIDDEN', lambda: finish(factory, trip), 'actor_id', 403)
-    rejected('FORBIDDEN', lambda: pay(factory, trip), 'actor_id', 403)
-    execute(settings, "UPDATE users SET role='client',verification_status='blocked' WHERE id=2; UPDATE vehicles SET kilometrage=65")
+    before = snapshot(settings)
+    rejected('FORBIDDEN', lambda: action(factory, trip), 'actor_id', 403)
+    assert snapshot(settings) == before
+
+
+def test_return_cannot_decrease_current_vehicle_odometer(rental_database):
+    factory, settings = rental_database
+    trip = start(factory, settings)
+    execute(settings, 'UPDATE vehicles SET kilometrage=65')
     before = snapshot(settings)
     rejected('INVALID_ODOMETER', lambda: finish(factory, trip, end_km=64), 'end_km', 422)
     assert snapshot(settings) == before
+
+
+def test_return_requires_rented_vehicle(rental_database):
+    factory, settings = rental_database
+    trip = start(factory, settings)
     execute(settings, "UPDATE vehicles SET status='maintenance'")
     before = snapshot(settings)
     rejected('VEHICLE_UNAVAILABLE', lambda: finish(factory, trip), 'vehicle_id')
     assert snapshot(settings) == before
+
+
+@pytest.mark.parametrize('action', [finish, pay], ids=['finish', 'payment'])
+def test_missing_simulator_config_rolls_back_and_saved_attempt_replays_without_it(rental_database, action):
+    factory, settings = rental_database
+    trip = start(factory, settings)
+    if action is pay:
+        execute(settings, 'UPDATE payment_simulator_config SET decline=true')
+        finish(factory, trip)
+    execute(settings, 'DELETE FROM payment_simulator_config')
+    before, key = snapshot(settings), uuid4()
+    with pytest.raises(NoResultFound):
+        action(factory, trip, key)
+    assert snapshot(settings) == before
+    execute(settings, 'INSERT INTO payment_simulator_config(singleton) VALUES(true)')
+    result = action(factory, trip, key)
+    saved = snapshot(settings)
+    execute(settings, 'DELETE FROM payment_simulator_config')
+    assert action(factory, trip, key) == result
+    assert snapshot(settings) == saved
+
+
+@pytest.mark.parametrize('action', [finish, pay], ids=['finish', 'payment'])
+def test_unexpected_unique_violation_propagates_without_transaction_retry(rental_database, action):
+    factory, settings = rental_database
+    trip = start(factory, settings)
+    if action is pay:
+        execute(settings, 'UPDATE payment_simulator_config SET decline=true')
+        finish(factory, trip)
+        execute(settings, 'UPDATE payment_simulator_config SET decline=false')
+    # A real unrelated 23505 at payment insertion. Sequence increments survive
+    # rollback and reveal whether the wrapper attempted an unwanted retry.
+    execute(settings, """CREATE SEQUENCE unexpected_unique_probe;
+        CREATE FUNCTION duplicate_payment_service() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM nextval('unexpected_unique_probe');
+            INSERT INTO services(name,price) VALUES('Seat',1);
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER duplicate_payment_service BEFORE INSERT ON payments
+        FOR EACH ROW EXECUTE FUNCTION duplicate_payment_service();""")
+    before, key = snapshot(settings), uuid4()
+    with pytest.raises(DBAPIError) as error:
+        action(factory, trip, key)
+    assert error.value.orig.sqlstate == '23505'
+    assert error.value.orig.diag.constraint_name == 'services_name_key'
+    assert execute(settings, 'SELECT last_value FROM unexpected_unique_probe')[0]['last_value'] == 1
+    assert snapshot(settings) == before
+    execute(settings, 'DROP TRIGGER duplicate_payment_service ON payments')
+    assert action(factory, trip, key)['status'] == ('completed' if action is finish else 'succeeded')
 
 
 def test_late_maintenance_failure_rolls_back_return_payment_car_audit_and_key(rental_database):
