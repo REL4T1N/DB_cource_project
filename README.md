@@ -136,3 +136,11 @@ psql -c "SELECT license_plate_number, fuel_level, status FROM vehicles WHERE lic
 `python -m pytest -q tests/test_python_foundation.py`; подключение владельца
 тестовой БД задаётся через PG*, как для остальных тестов. Используйте отдельную
 тестовую БД: проверки создают и удаляют собственные схемы.
+
+### Старт аренды на Python (этап 2/5)
+
+Альтернативный сервис — `app/rental_start.py`: `start_rental(session, ...)`
+для использования внутри `operation`, `run_start_rental(factory, ...)` для
+самостоятельной транзакции с ограниченными повторами конфликтов. HTTP продолжает
+использовать SQL. [Контракт и отличия](docs/business_logic.md#перенос-участника-2-на-python-этап-25).
+Сценарные проверки: `python -m pytest -q tests/test_python_rental_start.py`.

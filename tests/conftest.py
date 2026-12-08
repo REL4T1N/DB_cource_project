@@ -2,6 +2,11 @@ from pathlib import Path
 import sys
 import uuid
 import pytest
+import psycopg
+from psycopg import sql
+
+from app.config import Settings
+from app.transactions import make_session_factory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT / "scripts"))
@@ -25,3 +30,27 @@ def check():
                    variables={"from_ts":"2025-01-01T00:00:00+03:00",
                               "to_ts":"2025-04-01T00:00:00+03:00","min_rentals":1}).strip()
     return execute
+
+
+@pytest.fixture
+def orm_database():
+    name = 'p2_test_' + uuid.uuid4().hex
+    with psycopg.connect(autocommit=True) as conn:
+        conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(name)))
+        try:
+            # Run the real migrations, not ORM-generated DDL.
+            with conn.transaction():
+                conn.execute(sql.SQL('SET LOCAL search_path={}').format(sql.Identifier(name)))
+                for filename in MIGRATIONS:
+                    conn.execute((SQL / filename).read_text(encoding='utf-8'))
+                conn.execute((SQL.parent / 'tests/control.sql').read_text(encoding='utf-8'))
+            settings = Settings(host=conn.info.host, port=conn.info.port,
+                                database=conn.info.dbname, user=conn.info.user,
+                                password=conn.info.password, schema=name, jwt_secret='test')
+            factory = make_session_factory(settings)
+            try:
+                yield factory, settings
+            finally:
+                factory.kw['bind'].dispose()
+        finally:
+            conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(name)))
