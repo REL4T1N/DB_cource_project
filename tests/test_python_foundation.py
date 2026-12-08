@@ -1,6 +1,5 @@
 """Contract checks against a disposable migrated schema, never an application DB."""
 from decimal import Decimal, localcontext
-from uuid import uuid4
 
 import psycopg
 from psycopg import sql
@@ -9,38 +8,13 @@ from sqlalchemy import UniqueConstraint, inspect, select, text
 from sqlalchemy.dialects.postgresql import DOMAIN
 from sqlalchemy.exc import IntegrityError
 
-from app.config import Settings
 from app.orm import Base, Service, Tariff, Vehicle
 from app.pricing import calculate_price
-from app.transactions import make_session_factory, operation
-from db import SQL
-from migrate import MIGRATIONS
+from app.transactions import operation
 
 D = Decimal
 
 
-@pytest.fixture
-def orm_database():
-    name = 'p2_test_' + uuid4().hex
-    with psycopg.connect(autocommit=True) as conn:
-        conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(name)))
-        try:
-            # Run the real migrations, not ORM-generated DDL.
-            with conn.transaction():
-                conn.execute(sql.SQL('SET LOCAL search_path={}').format(sql.Identifier(name)))
-                for filename in MIGRATIONS:
-                    conn.execute((SQL / filename).read_text(encoding='utf-8'))
-                conn.execute((SQL.parent / 'tests/control.sql').read_text(encoding='utf-8'))
-            settings = Settings(host=conn.info.host, port=conn.info.port,
-                                database=conn.info.dbname, user=conn.info.user,
-                                password=conn.info.password, schema=name, jwt_secret='test')
-            factory = make_session_factory(settings)
-            try:
-                yield factory, settings
-            finally:
-                factory.kw['bind'].dispose()
-        finally:
-            conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(name)))
 
 
 def test_orm_matches_migrated_schema(orm_database):
