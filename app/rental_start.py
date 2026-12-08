@@ -4,10 +4,15 @@ Call start_rental inside transactions.operation, or use run_start_rental for a
 committed result with bounded whole-transaction retries. No DDL or SQL business
 function is called here. PostgreSQL retains constraints and audit triggers.
 """
+import time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
+
+from app.database import START_CONFLICTS
+from app.transactions import operation
 
 from app.errors import ApiError
 from app.orm import (DrivingLicense, LicenseCategory, Maintenance, Model, Payment,
@@ -68,6 +73,13 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     # PostgreSQL btrim(text) removes spaces, not arbitrary Unicode whitespace.
     code = (promo_code.strip(' ').upper() or None) if promo_code is not None else None
     payload = dict(vehicle_id=vehicle_id, tariff_id=tariff_id, service_ids=services, promo_code=code)
+    trip = session.scalar(select(Rental).where(
+        Rental.user_id == actor_id, Rental.start_key == request_key)
+        .execution_options(populate_existing=True))
+    if trip is not None:
+        if trip.start_payload != payload:
+            reject('KEY_REUSED', 'request_key')
+        return snapshots(session, trip)
     if tariff_id is None:
         reject('TARIFF_REQUIRED', 'tariff_id')
     if client.verification_status != 'verified':
@@ -137,3 +149,30 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     car.status = 'rented'
     session.flush()
     return snapshots(session, trip)
+
+
+def run_start_rental(session_factory, actor_id, vehicle_id, tariff_id, service_ids, promo_code, request_key):
+    """Return only after commit; retry only known conflicts in fresh Sessions.
+
+    Unexpected constraints/SQL errors propagate after rollback. This wrapper
+    does not grant the restricted API role direct table access; API cutover and
+    dedicated service privileges are a later migration stage.
+    """
+    for attempt in range(3):
+        try:
+            with operation(session_factory, actor_id) as session:
+                result = start_rental(session, actor_id, vehicle_id, tariff_id,
+                                      service_ids, promo_code, request_key)
+            return result
+        except DBAPIError as error:
+            state = getattr(error.orig, 'sqlstate', None)
+            constraint = getattr(getattr(error.orig, 'diag', None), 'constraint_name', None)
+            conflict = START_CONFLICTS.get(constraint) if state == '23505' else None
+            if conflict is None and state not in {'40001', '40P01'}:
+                raise
+            if attempt == 2:
+                if conflict is not None:
+                    reject(conflict, {'KEY_REUSED': 'request_key', 'ACTIVE_RENTAL': 'actor_id',
+                                      'VEHICLE_UNAVAILABLE': 'vehicle_id'}[conflict])
+                raise ApiError(503, 'TEMPORARILY_UNAVAILABLE') from None
+            time.sleep(0.025 * (attempt + 1))
