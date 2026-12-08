@@ -124,23 +124,40 @@ def test_price_boundaries(check, seconds, km, mode, rate, discount, services, ex
     assert D(sql_result) == D(expected)
 
 
-def test_price_rejects_invalid_arguments():
-    valid = [D(60), 1, 'minute', D(10), D(0), D(0)]
-    invalid = {
-        0: [None, D('-1'), D('NaN'), D('Infinity'), D('-Infinity'), 0.1],
-        1: [None, -1, D('1.5'), True, 2147483648],
-        2: [None, 'hour'],
-        3: [None, D(0), D(-1), D('NaN'), D('Infinity')],
-        4: [None, D(-1), D(101), D('NaN'), D('Infinity')],
-        5: [None, D(-1), D('NaN'), D('Infinity')],
-    }
-    names = ['elapsed_seconds', 'distance_km', 'billing_mode', 'unit_rate', 'discount_pct', 'services_total']
-    for position, bad_values in invalid.items():
-        for value in bad_values:
-            arguments = valid.copy()
-            arguments[position] = value
-            with pytest.raises(ValueError, match=names[position]):
-                calculate_price(*arguments)
+@pytest.mark.parametrize('position,value,expected_name', [
+    (0, None, 'elapsed_seconds'),
+    (0, D('-1'), 'elapsed_seconds'),
+    (0, D('NaN'), 'elapsed_seconds'),
+    (0, D('Infinity'), 'elapsed_seconds'),
+    (0, D('-Infinity'), 'elapsed_seconds'),
+    (0, 0.1, 'elapsed_seconds'),
+    (1, None, 'distance_km'),
+    (1, -1, 'distance_km'),
+    (1, D('1.5'), 'distance_km'),
+    (1, True, 'distance_km'),
+    (1, 2147483648, 'distance_km'),
+    (2, None, 'billing_mode'),
+    (2, 'hour', 'billing_mode'),
+    (3, None, 'unit_rate'),
+    (3, D(0), 'unit_rate'),
+    (3, D(-1), 'unit_rate'),
+    (3, D('NaN'), 'unit_rate'),
+    (3, D('Infinity'), 'unit_rate'),
+    (4, None, 'discount_pct'),
+    (4, D(-1), 'discount_pct'),
+    (4, D(101), 'discount_pct'),
+    (4, D('NaN'), 'discount_pct'),
+    (4, D('Infinity'), 'discount_pct'),
+    (5, None, 'services_total'),
+    (5, D(-1), 'services_total'),
+    (5, D('NaN'), 'services_total'),
+    (5, D('Infinity'), 'services_total'),
+])
+def test_price_rejects_invalid_arguments(position, value, expected_name):
+    arguments = [D(60), 1, 'minute', D(10), D(0), D(0)]
+    arguments[position] = value
+    with pytest.raises(ValueError, match=expected_name):
+        calculate_price(*arguments)
 
 
 def test_operation_commit_rollback_and_local_actor(orm_database):
