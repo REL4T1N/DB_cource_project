@@ -157,7 +157,7 @@ class Payment(Base):
 
 class PaymentSimulatorConfig(Base):
     __tablename__ = 'payment_simulator_config'
-    singleton = Column(Boolean, primary_key=True)
+    singleton = Column(Boolean, primary_key=True, server_default=text('true'))
     decline = Column(Boolean, nullable=False, server_default=text('false'))
 
 
