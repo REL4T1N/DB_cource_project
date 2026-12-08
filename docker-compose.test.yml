@@ -1,0 +1,28 @@
+# Separate PostgreSQL cluster: no published ports, working data or .env required.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: carsharing_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -d, carsharing_test]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  tests:
+    build:
+      context: .
+      target: test
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: carsharing_test
+      PGUSER: postgres
+      PYTEST_ADDOPTS: "-o cache_dir=/tmp/carsharing-pytest-cache"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [python, -m, pytest, -q, tests]

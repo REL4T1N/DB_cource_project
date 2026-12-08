@@ -1,0 +1,125 @@
+"""Explicit preparation and seed commands, using operator credentials only."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import psycopg
+from psycopg import sql
+
+from app.config import ConfigurationError, schema_name
+
+ROOT = Path(__file__).resolve().parents[1]
+OWNER = "carsharing_owner"
+API = "carsharing_api"
+BACKEND = "carsharing_backend"
+
+
+def ensure_role(conn, name, *, login=False):
+    row = conn.execute("""SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+        rolreplication, rolbypassrls FROM pg_roles WHERE rolname=%s""", (name,)).fetchone()
+    if row is None:
+        conn.execute(sql.SQL("CREATE ROLE {} {} NOSUPERUSER NOCREATEDB NOCREATEROLE "
+                             "NOREPLICATION NOBYPASSRLS").format(
+            sql.Identifier(name), sql.SQL("LOGIN" if login else "NOLOGIN")))
+    elif row != (login, False, False, False, False, False):
+        raise ConfigurationError("Existing deployment role has incompatible privileges")
+    memberships = {r[0] for r in conn.execute("""SELECT parent.rolname FROM pg_auth_members m
+        JOIN pg_roles parent ON parent.oid=m.roleid
+        JOIN pg_roles child ON child.oid=m.member WHERE child.rolname=%s""", (name,))}
+    if memberships - ({API} if login else set()):
+        raise ConfigurationError("Existing deployment role has unexpected memberships")
+
+
+def owner_environment(schema):
+    env = dict(os.environ)
+    env["PGOPTIONS"] = f"-c role={OWNER} -c search_path={schema} -c timezone=Europe/Moscow"
+    return env
+
+
+def run_script(filename, schema, *args):
+    # Passwords remain in the subprocess environment, never command-line arguments.
+    subprocess.run([sys.executable, str(ROOT / "scripts" / filename), *args],
+                   env=owner_environment(schema), check=True, capture_output=True)
+
+
+def prepare_database(schema, password):
+    schema_name(schema)
+    if not password or not password.strip():
+        raise ConfigurationError("API_DB_PASSWORD is required")
+    with psycopg.connect(autocommit=True, connect_timeout=5) as conn:
+        # Keep role/schema preparation and migrations/ACL serial across setup commands.
+        conn.execute("SELECT pg_advisory_lock(7812510600)")
+        with conn.transaction():
+            ensure_role(conn, OWNER)
+            ensure_role(conn, API)
+            ensure_role(conn, BACKEND, login=True)
+            existing = conn.execute("""SELECT r.rolname FROM pg_namespace n
+                JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=%s""", (schema,)).fetchone()
+            if existing and existing[0] != OWNER:
+                raise ConfigurationError("Existing application schema has a different owner")
+            conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(
+                sql.Identifier(schema), sql.Identifier(OWNER)))
+            owned = conn.execute("""SELECT EXISTS(
+                SELECT FROM pg_class c JOIN pg_roles r ON r.oid=c.relowner
+                WHERE c.relnamespace=%s::regnamespace AND r.rolname=%s
+                UNION ALL
+                SELECT FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
+                WHERE p.pronamespace=%s::regnamespace AND r.rolname=%s)""",
+                (schema, BACKEND, schema, BACKEND)).fetchone()[0]
+            if owned:
+                raise ConfigurationError("Backend must not own application objects")
+            conn.execute(sql.SQL("ALTER ROLE {} INHERIT PASSWORD {}").format(
+                sql.Identifier(BACKEND), sql.Literal(password)))
+            conn.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(API), sql.Identifier(BACKEND)))
+            database = conn.execute("SELECT current_database()").fetchone()[0]
+            conn.execute(sql.SQL("ALTER ROLE {} IN DATABASE {} SET search_path = pg_catalog, {}, pg_temp").format(
+                sql.Identifier(BACKEND), sql.Identifier(database), sql.Identifier(schema)))
+            conn.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(database), sql.Identifier(BACKEND)))
+
+        run_script("migrate.py", schema)
+        with conn.transaction():
+            conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
+            conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
+            for name in ("13_roles.sql", "14_runtime_roles.sql", "16_account_roles.sql",
+                         "18_administration_roles.sql", "20_verification_roles.sql",
+                         "22_rental_catalog_roles.sql", "24_revenue_report_roles.sql",
+                         "26_maintenance_roles.sql", "28_current_debts_roles.sql",
+                         "30_client_blocking_roles.sql", "32_brand_model_roles.sql", "34_vehicle_roles.sql", "36_offer_roles.sql", "38_promocode_roles.sql", "40_analytics_roles.sql"):
+                conn.execute((ROOT / "sql" / name).read_text(encoding="utf-8"))
+
+
+def seed_demo(schema):
+    schema_name(schema)
+    run_script("generate_data.py", schema, "--profile", "demo", "--seed", "42")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Explicit database setup; never clears existing data")
+    parser.add_argument("command", choices=("migrate", "seed-demo", "refresh-revenue"))
+    args = parser.parse_args()
+    try:
+        schema = schema_name(os.environ.get("DB_SCHEMA", ""))
+        if args.command == "migrate":
+            prepare_database(schema, os.environ.get("API_DB_PASSWORD", ""))
+        elif args.command == "seed-demo":
+            seed_demo(schema)
+        else:
+            with psycopg.connect() as conn:
+                conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
+                conn.execute(sql.SQL("REFRESH MATERIALIZED VIEW {}.mv_monthly_revenue").format(sql.Identifier(schema)))
+    except ConfigurationError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except (psycopg.Error, subprocess.SubprocessError, OSError):
+        print("Database command failed. Check connectivity, operator privileges and schema state; "
+              "seed-demo requires an empty migrated database. No data reset was performed.", file=sys.stderr)
+        return 1
+    print("Database is prepared." if args.command == "migrate" else "Command completed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
