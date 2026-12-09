@@ -5,14 +5,14 @@ Lock order is vehicle → maintenance, shared with the SQL implementation.
 """
 from sqlalchemy import func, select, text
 
-from app.orm import Maintenance, Rental, User, Vehicle
+from app.lock_views import users
+from app.orm import Maintenance, Rental, Vehicle
 from app.rental_start import locked, reject
 from app.transactions import run_operation
 
 
 def authorize(session, actor_id, request_key):
-    actor = session.scalar(select(User).where(User.id == actor_id)
-                           .execution_options(populate_existing=True))
+    actor = session.execute(select(users.c.role).where(users.c.id == actor_id)).one_or_none()
     if actor is None:
         reject('NOT_FOUND', 'actor_id')
     if actor.role != 'admin':

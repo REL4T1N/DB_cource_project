@@ -1,5 +1,6 @@
 from typing import Literal
 
+from sqlalchemy.pool import NullPool
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -68,7 +69,7 @@ Idempotency-Key сохраняйте для повтора тех же данн�
     app.state.accounts = Accounts(config)
     app.state.tokens = Tokens(config)
     app.state.administration = Administration(config)
-    session_factory = make_session_factory(config)
+    session_factory = make_session_factory(config, poolclass=NullPool)
     app.state.rentals = Rentals(config, session_factory)
     app.state.reports = Reports(config)
     app.state.maintenance = Maintenance(config, session_factory)

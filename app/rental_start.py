@@ -10,11 +10,14 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import load_only
 
 from app.database import START_CONFLICTS
 from app.errors import ApiError
-from app.orm import (DrivingLicense, LicenseCategory, Maintenance, Model, Payment,
-                     Promocode, Rental, RentalService, Service, Tariff, User,
+from app import lock_views as views
+from app.lock_views import lock_client
+from app.orm import (Maintenance, Payment,
+                     Rental, RentalService,
                      UserPromocode, Vehicle)
 from app.transactions import operation
 
@@ -30,11 +33,14 @@ def reject(code, field):
     raise ApiError(status, code, field=field)
 
 
-def locked(session, model, *conditions, share=False):
+def locked(session, model, *conditions):
     # populate_existing is essential if the caller has already loaded the row:
     # READ COMMITTED alone does not refresh SQLAlchemy's identity map.
-    return session.scalar(select(model).where(*conditions).with_for_update(read=share)
-                          .execution_options(populate_existing=True))
+    query = select(model).where(*conditions).with_for_update()
+    if model is Vehicle:
+        query = query.options(load_only(Vehicle.id, Vehicle.model_id, Vehicle.kilometrage,
+                                        Vehicle.status, Vehicle.fuel_level))
+    return session.scalar(query.execution_options(populate_existing=True))
 
 
 def snapshots(session, trip):
@@ -57,7 +63,7 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     operation. Lock order: client, car, assignment, license/categories, model,
     tariff, services by id, promo. Absence of maintenance is protected by the car.
     """
-    client = locked(session, User, User.id == actor_id)
+    client = lock_client(session, actor_id)
     if client is None:
         reject('NOT_FOUND', 'actor_id')
     if client.role != 'client':
@@ -103,27 +109,26 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
         reject('VEHICLE_UNAVAILABLE', 'vehicle_id')
     assignment = None
     if code is not None:
-        promo_id = session.scalar(select(Promocode.id).where(Promocode.code == code))
+        promo_id = session.scalar(select(views.promocodes.c.id).where(views.promocodes.c.code == code))
         assignment = locked(session, UserPromocode, UserPromocode.user_id == actor_id,
                             UserPromocode.promocode_id == promo_id)
         if assignment is None:
             reject('INVALID_PROMOCODE', 'promo_code')
-    license_row = locked(session, DrivingLicense, DrivingLicense.user_id == actor_id, share=True)
-    categories = session.scalars(select(LicenseCategory.category).where(
-        LicenseCategory.license_id == (license_row.id if license_row else None))
-        .order_by(LicenseCategory.category).with_for_update(read=True)).all()
-    model = locked(session, Model, Model.id == car.model_id, share=True)
-    tariff = locked(session, Tariff, Tariff.id == tariff_id, share=True)
+    license_row = views.shared(session, views.driving_licenses, views.driving_licenses.c.user_id == actor_id)
+    categories = session.scalars(select(views.license_categories.c.category).where(
+        views.license_categories.c.license_id == (license_row.id if license_row else None))
+        .order_by(views.license_categories.c.category).with_for_update(read=True)).all()
+    model = views.shared(session, views.models, views.models.c.id == car.model_id)
+    tariff = views.shared(session, views.tariffs, views.tariffs.c.id == tariff_id)
     if tariff is None:
         reject('TARIFF_NOT_FOUND', 'tariff_id')
     if not tariff.enabled:
         reject('TARIFF_UNAVAILABLE', 'tariff_id')
-    service_rows = session.scalars(select(Service).where(Service.id.in_(services))
-        .order_by(Service.id).with_for_update(read=True)
-        .execution_options(populate_existing=True)).all()
+    service_rows = session.execute(select(views.services).where(views.services.c.id.in_(services))
+        .order_by(views.services.c.id).with_for_update(read=True)).all()
     if len(service_rows) != len(services) or any(not s.enabled for s in service_rows):
         reject('INVALID_SERVICES', 'service_ids')
-    promo = locked(session, Promocode, Promocode.id == assignment.promocode_id, share=True) if assignment else None
+    promo = views.shared(session, views.promocodes, views.promocodes.c.id == assignment.promocode_id) if assignment else None
     started = session.scalar(select(func.clock_timestamp()))
     today = started.astimezone(ZoneInfo('Europe/Moscow')).date()
     # Match PostgreSQL's date - interval '18 years', including February 29.

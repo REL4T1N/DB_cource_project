@@ -4,7 +4,7 @@ import time
 
 import psycopg
 from sqlalchemy import create_engine, text
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import QueuePool
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 
@@ -14,7 +14,7 @@ from app.database import FUNCTION_CONFLICTS
 from app.errors import ApiError
 
 
-def make_session_factory(settings):
+def make_session_factory(settings, *, poolclass=QueuePool):
     """One engine per application. Release the physical connection after each operation.
 
     Reuse libpq settings, including search_path/timezone/timeout, without building
@@ -24,7 +24,7 @@ def make_session_factory(settings):
     engine = create_engine(
         'postgresql+psycopg://',
         creator=lambda: psycopg.connect(**settings.connection_kwargs()),
-        poolclass=NullPool, isolation_level='READ COMMITTED', hide_parameters=True,
+        poolclass=poolclass, isolation_level='READ COMMITTED', hide_parameters=True,
         execution_options={'schema_translate_map': {SCHEMA: settings.schema}},
     )
     return sessionmaker(bind=engine, expire_on_commit=False)

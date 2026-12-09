@@ -8,7 +8,8 @@ from decimal import Decimal
 
 from sqlalchemy import func, select, text
 
-from app.orm import Payment, PaymentSimulatorConfig, Rental, User
+from app.lock_views import lock_client
+from app.orm import Payment, PaymentSimulatorConfig, Rental
 from app.rental_start import locked, reject
 from app.transactions import run_operation
 
@@ -37,7 +38,7 @@ def retry_payment(session, actor_id, rental_id, request_key):
     after another attempt succeeds. There is no client-selected payment status.
     Caller commits or rolls back the entire operation, including flush errors.
     """
-    client = locked(session, User, User.id == actor_id)
+    client = lock_client(session, actor_id)
     if client is None:
         reject('NOT_FOUND', 'actor_id')
     if client.role != 'client':

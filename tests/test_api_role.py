@@ -2,7 +2,25 @@
 from db import SQL
 from test_start_rental import SETUP, CALL
 
-ROLES = (SQL / '13_roles.sql').read_text()
+# Historical SECURITY DEFINER contract, exercised only inside a rollback fixture.
+ROLES = (SQL / '13_roles.sql').read_text() + """
+DO $$ DECLARE target_schema text := current_schema(); signature text; BEGIN
+    -- pg_catalog первым, доверенная схема второй, pg_temp явно последним.
+    -- PUBLIC и API не могут создавать объекты в доверенной схеме.
+    FOREACH signature IN ARRAY ARRAY[
+        'start_rental(bigint,bigint,bigint,bigint[],text,uuid)',
+        'finish_rental(bigint,bigint,integer,smallint,uuid)',
+        'retry_payment(bigint,bigint,uuid)',
+        'open_maintenance(bigint,bigint,text,uuid)',
+        'close_maintenance(bigint,bigint,integer,smallint,uuid)'
+    ] LOOP
+        EXECUTE format('ALTER FUNCTION %I.%s SECURITY DEFINER', target_schema, signature);
+        EXECUTE format('ALTER FUNCTION %I.%s SET search_path = pg_catalog, %I, pg_temp',
+                       target_schema, signature, target_schema);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %I.%s TO carsharing_api', target_schema, signature);
+    END LOOP;
+END $$;
+"""
 
 
 def test_api_only_allowed_functions_and_reading(check):
