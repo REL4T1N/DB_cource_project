@@ -37,25 +37,64 @@ def closed(factory, job, key=None, **changes):
     return run_close_maintenance(factory, **args)
 
 
-def test_key_replay_after_close_and_later_vehicle_changes(rental_database):
+@pytest.fixture
+def closed_manual_job(rental_database):
     factory, settings = rental_database
-    ok, ck = uuid4(), uuid4()
-    result = opened(factory, ok)
-    receipt = closed(factory, result['maintenance_id'], ck)
+    open_key, close_key = uuid4(), uuid4()
+    result = opened(factory, open_key)
+    receipt = closed(factory, result['maintenance_id'], close_key)
     execute(settings, 'UPDATE vehicles SET kilometrage=90,fuel_level=50')
+    return factory, settings, open_key, close_key, result, receipt
+
+
+def test_key_replay_after_close_and_later_vehicle_changes(closed_manual_job):
+    factory, settings, ok, ck, result, receipt = closed_manual_job
     before = snapshot(settings)
     assert opened(factory, ok, reason='inspection') == result
     assert closed(factory, result['maintenance_id'], ck) == receipt
-    for action in (lambda: opened(factory, ok, reason='changed'),
-                   lambda: opened(factory, ok, vehicle_id=999),
-                   lambda: closed(factory, result['maintenance_id'], ck, end_km=90),
-                   lambda: closed(factory, 999, ck)):
-        with pytest.raises(ApiError) as error:
-            action()
-        assert error.value.code == 'KEY_REUSED'
     with pytest.raises(ApiError) as error:
         closed(factory, result['maintenance_id'])
     assert error.value.code == 'ALREADY_CLOSED'
+    assert snapshot(settings) == before
+
+
+@pytest.mark.parametrize('action,changes', [
+    pytest.param('open', {'reason': 'changed'}, id='open-reason'),
+    pytest.param('open', {'vehicle_id': 999}, id='open-vehicle'),
+    pytest.param('close', {'end_km': 90}, id='close-odometer'),
+    pytest.param('close', {'maintenance_id': 999}, id='close-job'),
+])
+def test_changed_key_parameters_leave_all_tables_unchanged(closed_manual_job, action, changes):
+    factory, settings, ok, ck, result, _ = closed_manual_job
+    before = snapshot(settings)
+    with pytest.raises(ApiError) as error:
+        if action == 'open':
+            opened(factory, ok, **changes)
+        else:
+            args = dict(maintenance_id=result['maintenance_id'])
+            args.update(changes)
+            job = args.pop('maintenance_id')
+            closed(factory, job, ck, **args)
+    assert (error.value.code, error.value.field) == ('KEY_REUSED', 'request_key')
+    assert snapshot(settings) == before
+
+
+@pytest.fixture
+def open_manual_job(rental_database):
+    factory, settings = rental_database
+    return factory, settings, opened(factory)['maintenance_id']
+
+
+@pytest.mark.parametrize('fuel,code', [
+    pytest.param(14, 'FUEL_TOO_LOW', id='below-release-threshold'),
+    pytest.param(-1, 'INVALID_FUEL', id='outside-fuel-range'),
+])
+def test_rejected_close_fuel_leaves_all_tables_unchanged(open_manual_job, fuel, code):
+    factory, settings, job = open_manual_job
+    before = snapshot(settings)
+    with pytest.raises(ApiError) as error:
+        closed(factory, job, end_fuel=fuel)
+    assert (error.value.code, error.value.field) == (code, 'end_fuel')
     assert snapshot(settings) == before
 
 
@@ -110,7 +149,7 @@ def test_waiting_connection_refreshes_state_and_key(rental_database, kind, same_
     assert all(r['actor_id'] == 1 for r in after['audit_log'][len(before['audit_log']):])
 
 
-def test_manual_lifecycle_sql_contract_audit_and_fuel_rollback(rental_database):
+def test_manual_lifecycle_sql_contract_and_audit(rental_database):
     factory, settings = rental_database
     key = uuid4()
     with operation(factory, 1) as session:
@@ -127,11 +166,6 @@ def test_manual_lifecycle_sql_contract_audit_and_fuel_rollback(rental_database):
     assert (job['origin'], job['reason'], job['opened_by'], job['source_rental_id']) == (
         'manual', 'inspection', 1, None)
     assert saved['vehicles'][0]['status'] == 'maintenance'
-    for fuel, code in [(14, 'FUEL_TOO_LOW'), (-1, 'INVALID_FUEL')]:
-        with pytest.raises(ApiError) as error:
-            closed(factory, job['id'], end_fuel=fuel)
-        assert (error.value.code, error.value.field) == (code, 'end_fuel')
-        assert snapshot(settings) == saved
     with pytest.raises(ApiError) as error:
         closed(factory, job['id'], end_km=59)
     assert error.value.code == 'INVALID_ODOMETER'
