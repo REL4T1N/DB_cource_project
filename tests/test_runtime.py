@@ -62,7 +62,7 @@ def test_unavailable_database_or_schema_is_sanitized_503(runtime, override, capl
     assert runtime.jwt_secret not in response.text + caplog.text
 
 
-@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '45_verification_audit.sql', '47_client_blocking_orm.sql', '48_backend_roles.sql'])
+@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '45_verification_audit.sql', '47_client_blocking_orm.sql', '49_fleet_orm.sql', '50_backend_roles.sql'])
 def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime, version):
     table = sql.Identifier(runtime.schema, "schema_migrations")
     with psycopg.connect(autocommit=True) as admin, TestClient(create_app(runtime)) as client:
@@ -99,11 +99,11 @@ def test_runtime_role_owns_nothing_and_cannot_escalate_or_write_audit(runtime):
             "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','admin')",
             "INSERT INTO users(full_name,birth_date,phone,email,password_hash,verification_status) "
             "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','verified')",
-            "UPDATE users SET role='admin'", "UPDATE vehicles SET vin='forbidden'",
+            "UPDATE users SET role='admin'", "UPDATE vehicles SET commissioned_at=now()",
             "DELETE FROM rentals", "DELETE FROM payments", "DELETE FROM maintenance",
             "INSERT INTO audit_log DEFAULT VALUES", "DELETE FROM audit_log",
             "UPDATE lock_users SET role='admin'", "UPDATE payment_simulator_config SET decline=true",
-            "INSERT INTO brands(name) VALUES ('Forbidden')",
+            "DELETE FROM users",
             "SELECT applied_at FROM schema_migrations",
             "CREATE TABLE forbidden(id integer)", "SET ROLE carsharing_owner",
         ]

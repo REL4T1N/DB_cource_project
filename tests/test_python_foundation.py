@@ -21,7 +21,7 @@ def test_orm_matches_migrated_schema(orm_database):
     factory, settings = orm_database
     engine = factory.kw['bind']
     expected_tables = {
-        'users', 'driving_licenses', 'license_categories', 'models', 'vehicles',
+        'users', 'driving_licenses', 'license_categories', 'brands', 'models', 'vehicles',
         'tariffs', 'services', 'rentals', 'rental_services', 'payments',
         'promocodes', 'user_promocodes', 'maintenance', 'payment_simulator_config',
     }

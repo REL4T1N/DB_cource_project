@@ -47,9 +47,10 @@ class Rentals:
         return {**result, 'limit': query.limit, 'offset': query.offset}
 
     def available(self, query):
-        filters = [(name + '=%s', getattr(query, name))
-                   for name in ('brand_id', 'model_id', 'fuel_type') if getattr(query, name) is not None]
-        return self._page('v_available_vehicle_catalog', query, filters)
+        from app.fleet_queries import available_vehicles
+        with self.session_factory.begin() as session:
+            result = available_vehicles(session, query)
+        return result
 
     def tariffs(self, actor_id, vehicle_id, query):
         items = call_function(self.settings, 'available_vehicle_tariffs', (actor_id, vehicle_id))['items']
