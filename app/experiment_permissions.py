@@ -1,6 +1,5 @@
 """Read-only preflight for the deliberately separate legacy SQL experiment."""
 import psycopg
-from psycopg import sql
 
 from app.config import ConfigurationError
 

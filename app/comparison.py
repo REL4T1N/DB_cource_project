@@ -1,14 +1,13 @@
 """Opt-in HTTP comparison; SQL and Python commands share the public contract."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.database import call_function
 from app.rental_schemas import StartRentalRequest, FinishRentalRequest, RentalStart, RentalFinish, PaymentRetry
 from app.maintenance_schemas import OpenMaintenanceRequest, CloseMaintenanceRequest, MaintenanceOpened, MaintenanceClosed
 from app.schemas import NoQuery, PositiveId
 from app.routers import rentals, maintenance
-from fastapi import Query
 
 
 class SqlRentals:

@@ -140,3 +140,7 @@ psql -c "SELECT license_plate_number, fuel_level, status FROM vehicles WHERE lic
 - [Возврат и оплата](docs/p2_python_finish_payments.md)
 - [Открытие и закрытие ТО](docs/python-maintenance.md)
 - [Интеграция и приёмка этапа 5](docs/p2_cutover.md)
+
+### Эксперимент v0 / v1
+
+Отдельный режим для ручного сравнения пяти SQL-операций и Python-сервисов: [инструкция](docs/p2_v0_v1_experiment.md). Обе версии меняют одну БД; нужны независимые наборы сущностей и новые UUID. Обычный запуск не включает экспериментальные маршруты или права.
