@@ -1,8 +1,8 @@
-"""Opt-in Python payment simulator, using the SQL path's trusted configuration.
+"""Python payment simulator using the operator-controlled configuration.
 
 No request parameter selects an outcome. Deployment/service credentials may read
 the singleton; only the database owner or an authorized operator may change it.
-HTTP still uses SQL. These helpers never commit or open a second Session.
+These helpers never commit or open a second Session.
 """
 from decimal import Decimal
 

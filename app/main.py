@@ -60,7 +60,7 @@ def create_app(settings=None):
    при 15% с новым UUID — 200 и available. Повтор возврата со старым UUID сохраняет чек.
 7. Отчёты 1/3/9 не принимают период; 2/4/5/6/7/8 требуют from/to со смещением.
    Отчёт 4 учитывает текущие успешные оплаты. Технический откат после INSERT платежа
-   воспроизводится изолированной командой `python -m scripts.verify_delivery` из README.
+   проверяется тестом `test_technical_failure_after_payment_rolls_back_everything_and_same_key_succeeds`.
 
 Idempotency-Key сохраняйте для повтора тех же данных; для новой операции создавайте новый UUID.
 Демонстрационные аналитические аккаунты не имеют выданных паролей.

@@ -19,7 +19,7 @@ def install_error_handlers(app):
     @app.exception_handler(ApiError)
     async def api_error_handler(request, error):
         content = {"code": error.code}
-        if error.field is not None:
+        if error.field is not None and error.code != "FORBIDDEN":
             content["field"] = error.field
         return JSONResponse(status_code=error.status_code, content=content, headers=error.headers)
 

@@ -1,4 +1,4 @@
-"""Maintenance uses checked read functions and the existing transactional SQL operations."""
+"""Maintenance uses checked read functions and the transactional Python operations."""
 from app.maintenance_operations import run_open_maintenance, run_close_maintenance
 from app.database import call_function
 

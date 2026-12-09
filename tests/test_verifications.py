@@ -285,16 +285,16 @@ def test_two_administrators_decide_once_and_stale_version_is_conflict(workspace)
     assert decide(ws, 2).json() == {"code": "REVIEW_CHANGED"}
 
 
-def wait_for_lock(settings, function):
+def wait_for_lock(settings, relation_or_function, *, waiters=1):
     deadline = time.monotonic() + 2
     with psycopg.connect(autocommit=True) as conn:
         while time.monotonic() < deadline:
-            if conn.execute("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pid<>pg_backend_pid() "
-                            "AND wait_event_type='Lock' AND query LIKE %s)",
-                            (f'%"{settings.schema}"."{function}"%',)).fetchone()[0]:
+            if conn.execute("SELECT count(*) >= %s FROM pg_stat_activity WHERE pid<>pg_backend_pid() "
+                            """AND wait_event_type='Lock' AND strpos(replace(query,'"',''),%s)>0""",
+                            (waiters, f'{settings.schema}.{relation_or_function}')).fetchone()[0]:
                 return
             time.sleep(0.01)
-    raise AssertionError("Operation did not reach the shared user row lock")
+    raise AssertionError("Operation did not reach the expected database lock")
 
 
 def test_edit_queued_before_approval_prevents_unreviewed_data_being_approved(workspace):

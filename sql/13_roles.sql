@@ -3,7 +3,6 @@
 DO $roles$
 DECLARE
     target_schema text := current_schema();
-    signature text;
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='carsharing_api') THEN
         CREATE ROLE carsharing_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE

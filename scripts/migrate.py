@@ -40,6 +40,14 @@ def migrate():
     index = MIGRATIONS.index("08_functions.sql") + 1
     versions[index:index] = FUNCTION_UPDATES
     for version, filename in versions:
+        # A damaged ledger must never reinstall retired functions after cutover.
+        if filename == "08_functions.sql":
+            steps.append(f"""DO $$ BEGIN
+                IF EXISTS (SELECT FROM schema_migrations WHERE version='41_operation_views.sql')
+                    AND NOT EXISTS (SELECT FROM schema_migrations WHERE version='{version}') THEN
+                    RAISE EXCEPTION 'Incomplete pre-cutover migration history';
+                END IF;
+            END $$;""")
         steps += [f"SELECT NOT EXISTS(SELECT FROM schema_migrations WHERE version='{version}') AS pending \\gset",
                   "\\if :pending", (SQL / filename).read_text(encoding="utf-8"),
                   f"INSERT INTO schema_migrations(version) VALUES ('{version}');", "\\endif"]

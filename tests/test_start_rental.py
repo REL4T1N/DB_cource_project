@@ -191,13 +191,14 @@ def test_upgrade_from_previously_applied_functions(monkeypatch):
         monkeypatch.setenv('PGOPTIONS', f'-c search_path={schema}')
         # Прежняя версия содержала семь миграций, но в 08 была только calculate_price.
         scripts = []
-        for filename in MIGRATIONS:
+        pre_cutover = MIGRATIONS[:MIGRATIONS.index("41_operation_views.sql")]
+        for filename in pre_cutover:
             source = (SQL / filename).read_text()
             if filename == '08_functions.sql':
                 source = source.split('CREATE OR REPLACE FUNCTION start_rental(')[0]
             scripts.append(source)
         run('CREATE TABLE schema_migrations(version text PRIMARY KEY);' + '\n'.join(scripts) +
-            '\n'.join(f"INSERT INTO schema_migrations VALUES('{f}');" for f in MIGRATIONS))
+            '\n'.join(f"INSERT INTO schema_migrations VALUES('{f}');" for f in pre_cutover))
         migrate()
         migrate()
         assert run("SELECT count(*) FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname='start_rental';", tuples=True).strip() == '1'

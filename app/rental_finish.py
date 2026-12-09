@@ -1,4 +1,4 @@
-"""Opt-in Python return operation; result fields match SQL finish_rental."""
+"""Python return operation; result fields match SQL finish_rental."""
 from decimal import Decimal
 
 from sqlalchemy import func, select, text

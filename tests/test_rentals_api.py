@@ -375,7 +375,7 @@ def test_repeat_migrations_preserve_start_and_restore_feature_acl(fleet):
     assert ws.client.get(f'/vehicles/{ws.vehicles[1]}/tariffs', headers=ws.client_headers).status_code == 200
     assert ws.client.get(f"/rentals/{trip['rental_id']}", headers=ws.client_headers).status_code == 200
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for command in ('SELECT * FROM vehicles', 'SELECT * FROM payments', 'UPDATE rentals SET status=\'completed\'',
+        for command in ('SELECT * FROM vehicles', 'DELETE FROM payments', 'UPDATE rentals SET start_km=0',
                         'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)

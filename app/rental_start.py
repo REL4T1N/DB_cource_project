@@ -1,4 +1,4 @@
-"""Opt-in Python start operation; the HTTP API still calls the SQL function.
+"""Transactional rental start for the HTTP API.
 
 Call start_rental inside transactions.operation, or use run_start_rental for a
 committed result with bounded whole-transaction retries. No DDL or SQL business
@@ -161,9 +161,7 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
 def run_start_rental(session_factory, actor_id, vehicle_id, tariff_id, service_ids, promo_code, request_key):
     """Return only after commit; retry only known conflicts in fresh Sessions.
 
-    Unexpected constraints/SQL errors propagate after rollback. This wrapper
-    does not grant the restricted API role direct table access; API cutover and
-    dedicated service privileges are a later migration stage.
+    Unexpected constraints/SQL errors propagate after rollback.
     """
     for attempt in range(3):
         try:

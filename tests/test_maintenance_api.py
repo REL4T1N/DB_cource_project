@@ -206,15 +206,14 @@ def test_required_uuid_fields_missing_ids_and_decreasing_odometer(fleet):
 def test_manual_open_and_start_contend_for_same_vehicle_row(fleet, first):
     ws = fleet
     calls = {'open': lambda: open_job(ws), 'start': lambda: start(ws)}
-    functions = {'open': 'open_maintenance', 'start': 'start_rental'}
     second = 'start' if first == 'open' else 'open'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.vehicles WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (ws.vehicles[0],))
         try:
             winning = pool.submit(calls[first])
-            wait_for_lock(ws.settings, functions[first])
+            wait_for_lock(ws.settings, 'vehicles')
             losing = pool.submit(calls[second])
-            wait_for_lock(ws.settings, functions[second])
+            wait_for_lock(ws.settings, 'vehicles', waiters=2)
         finally:
             blocker.commit()
         assert winning.result(timeout=10).status_code == 201
@@ -327,7 +326,7 @@ def test_checked_reads_survive_repeat_acl_and_ignore_temporary_users(fleet):
     assert card(ws, job_id)['state'] == 'open'
     assert ws.client.get('/maintenance', headers=ws.headers).json()['total'] == 1
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for statement in ('SELECT * FROM maintenance', 'SELECT * FROM v_maintenance_details', 'DELETE FROM audit_log'):
+        for statement in ('DELETE FROM maintenance', 'SELECT * FROM v_maintenance_details', 'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
         conn.execute('CREATE TEMP TABLE users(id bigint,role text)')

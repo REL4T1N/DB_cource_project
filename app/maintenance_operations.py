@@ -1,4 +1,4 @@
-"""Opt-in maintenance operations; PostgreSQL owns constraints and audit triggers.
+"""Python maintenance operations; PostgreSQL owns constraints and audit triggers.
 
 Use within operation(), or use run_* to return a receipt only after commit.
 Lock order is vehicle → maintenance, shared with the SQL implementation.

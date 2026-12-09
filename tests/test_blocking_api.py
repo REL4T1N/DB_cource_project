@@ -198,7 +198,7 @@ def test_required_fields_extra_fields_query_and_bigint(workspace):
 def test_block_and_start_share_client_row_lock_in_both_orders(fleet, first):
     ws = fleet
     calls = {'block': lambda: block(ws, 2), 'start': lambda: start(ws)}
-    functions = {'block': 'set_client_block', 'start': 'start_rental'}
+    functions = {'block': 'set_client_block', 'start': 'lock_users'}
     second = 'start' if first == 'block' else 'block'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.users WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))

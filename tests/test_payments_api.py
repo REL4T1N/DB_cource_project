@@ -277,7 +277,7 @@ def test_repeated_migrations_and_debt_function_permissions(fleet):
         prepare_database(ws.settings.schema, ws.settings.password)
     assert state(ws) == before and debts(ws).json() == expected
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for statement in ('SELECT * FROM payments', 'UPDATE payment_simulator_config SET decline=false'):
+        for statement in ('UPDATE payments SET amount=0', 'UPDATE payment_simulator_config SET decline=false'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
         signature = ws.settings.schema + '.report_current_debts(bigint)'

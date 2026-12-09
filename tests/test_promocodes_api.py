@@ -87,7 +87,7 @@ def test_repeat_acl_and_safe_sql(workspace):
     for _ in range(2): prepare_database(ws.settings.schema,ws.settings.password)
     assert ws.client.get('/me/promocodes',headers=ws.client_headers).json()['total']==1
     with psycopg.connect(**ws.settings.connection_kwargs(),autocommit=True) as conn:
-        for statement in ('DELETE FROM promocodes','UPDATE user_promocodes SET used_at=NULL'):
+        for statement in ('DELETE FROM promocodes','UPDATE user_promocodes SET assigned_at=now()'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege): conn.execute(statement)
         names=['save_promocode','promocode_card','assign_promocode','list_promocodes']
         rows=conn.execute("SELECT has_function_privilege('public',p.oid,'EXECUTE'),prosecdef,proconfig FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname=ANY(%s)",(ws.settings.schema,names)).fetchall()

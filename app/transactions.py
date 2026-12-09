@@ -15,7 +15,7 @@ from app.errors import ApiError
 
 
 def make_session_factory(settings, *, poolclass=QueuePool):
-    """One engine per application. Release the physical connection after each operation.
+    """One engine per application. The HTTP factory uses NullPool for per-operation connections.
 
     Reuse libpq settings, including search_path/timezone/timeout, without building
     a password-bearing URL. ORM table names are explicitly schema qualified.

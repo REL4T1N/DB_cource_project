@@ -18,3 +18,5 @@ GRANT UPDATE (rental_id, used_at) ON user_promocodes TO carsharing_api;
 GRANT INSERT (vehicle_id, opened_by, closed_by, source_rental_id, origin, reason, opened_at,
     closed_at, open_key, close_key, close_km, close_fuel),
     UPDATE (closed_by, closed_at, close_key, close_km, close_fuel) ON maintenance TO carsharing_api;
+
+INSERT INTO schema_migrations(version) VALUES ('42_operation_roles.sql') ON CONFLICT DO NOTHING;

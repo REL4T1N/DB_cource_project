@@ -182,7 +182,7 @@ def test_first_rental_and_model_change_serialize_on_model(fleet, first, field):
     other = create(ws, 'brands', name='Other')
     value = other['id'] if field == 'brand_id' else 'C'
     calls = {'start': lambda: start(ws), 'edit': lambda: patch(ws, 'models', ws.model, **{field: value})}
-    functions = {'start': 'start_rental', 'edit': 'save_model'}
+    functions = {'start': 'lock_models', 'edit': 'save_model'}
     second = 'edit' if first == 'start' else 'start'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.models WHERE id=%s FOR UPDATE').format(
