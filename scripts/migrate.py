@@ -22,6 +22,7 @@ MIGRATIONS = (
     "39_analytics_reports.sql",
     "41_operation_views.sql",
     "43_orm_accounts.sql",
+    "45_verification_audit.sql",
 )
 
 
@@ -31,7 +32,7 @@ FUNCTION_UPDATES = (
 )
 
 # Current ACL snapshot is applied by managed deployment, after schema migrations.
-ACL_VERSION = '44_backend_roles.sql'
+ACL_VERSION = '46_backend_roles.sql'
 
 
 def migrate():

@@ -254,12 +254,9 @@ def test_private_provisioning_and_sql_queue_role_checks(workspace):
         conn.execute("CREATE TEMP TABLE users(id bigint,role text)")
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (workspace.regular_id,))
         conn.execute("SET search_path=pg_temp,public")
-        with pytest.raises(psycopg.errors.RaiseException, match="FORBIDDEN"):
-            conn.execute(sql.SQL("SELECT * FROM {}.list_verifications(%s,'pending',20,0,'id')").format(schema), (workspace.regular_id,))
-        with pytest.raises(psycopg.errors.RaiseException, match="INVALID_QUERY"):
-            conn.execute(sql.SQL("SELECT * FROM {}.list_verifications(%s,'pending',20,0,'password_hash')").format(schema), (workspace.admin_id,))
-        assert conn.execute(sql.SQL("SELECT total FROM {}.list_verifications(%s,'pending',20,0,'id')").format(schema),
-                            (workspace.admin_id,)).fetchone()[0] == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(sql.SQL("SELECT * FROM {}.list_verifications(%s,'pending',20,0,'id')").format(schema), (workspace.admin_id,))
+
 
 
 def test_repeat_setup_preserves_admin_queue_and_privilege_boundaries(workspace):

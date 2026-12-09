@@ -305,9 +305,9 @@ def test_edit_queued_before_approval_prevents_unreviewed_data_being_approved(wor
         blocker.execute(sql.SQL("SELECT id FROM {}.users WHERE id=%s FOR UPDATE").format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))
         try:
             editing = pool.submit(ws.client.put, "/me/driving-license", json=changed, headers=ws.client_headers)
-            wait_for_lock(ws.settings, "submit_driving_license")
+            wait_for_lock(ws.settings, "users")
             reviewing = pool.submit(decide, ws, 1)
-            wait_for_lock(ws.settings, "decide_verification")
+            wait_for_lock(ws.settings, "users", waiters=2)
         finally:
             blocker.commit()
         assert editing.result(timeout=10).status_code == 200
@@ -325,7 +325,7 @@ def test_decision_rechecks_admin_role_after_wait(workspace):
         blocker.execute(sql.SQL("SELECT id FROM {}.users WHERE id=%s FOR UPDATE").format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))
         try:
             reviewing = pool.submit(decide, ws, 1)
-            wait_for_lock(ws.settings, "decide_verification")
+            wait_for_lock(ws.settings, "users")
             blocker.execute(sql.SQL("UPDATE {}.users SET role='client',verification_status='pending' WHERE id=%s").format(sql.Identifier(ws.settings.schema)), (ws.admin_id,))
         finally:
             blocker.commit()
@@ -358,7 +358,7 @@ def test_document_submission_waits_for_start_and_rejects_active_rental(workspace
         with operation(ws.client.app.state.rentals.session_factory, ws.regular_id) as session:
             start_rental(session, ws.regular_id, car, tariff, [], None, uuid4())
             editing = pool.submit(ws.client.put, "/me/driving-license", json={**data, "categories": ["C"]}, headers=ws.client_headers)
-            wait_for_lock(ws.settings, "submit_driving_license")
+            wait_for_lock(ws.settings, "users")
         response = editing.result(timeout=10)
         assert response.status_code == 409 and response.json()["code"] == "ACTIVE_RENTAL"
     assert card(ws) == before
@@ -434,15 +434,22 @@ def test_audit_redacts_free_text_and_context_is_local(workspace):
     assert all(set(previous) == allowed and set(current) == allowed for _, previous, current in rows)
     assert rows[-1][2]["decision_reason_present"]
     assert ws.client.get("/me", headers=ws.client_headers).json()["decision_reason"] == secret_reason
-    changed = document()
-    with psycopg.connect(**ws.settings.connection_kwargs()) as conn:
-        conn.execute("SELECT set_config('app.actor_id','99999',true)")
-        conn.execute(sql.SQL("SELECT * FROM {}.submit_driving_license(%s,%s,%s,%s,%s)").format(sql.Identifier(ws.settings.schema)),
-                     (ws.regular_id, changed["driving_license_id"], changed["issue_date"], changed["expiration_date"], changed["categories"]))
-        assert conn.execute("SELECT current_setting('app.actor_id')").fetchone()[0] == str(ws.regular_id)
-        conn.commit()
-        assert conn.execute("SELECT nullif(current_setting('app.actor_id',true),'')").fetchone()[0] is None
+    from app.transactions import operation, make_session_factory
+    from app.verifications import submit_license
+    from app.schemas import DrivingLicenseRequest
+    from sqlalchemy import text
+    factory = make_session_factory(ws.settings)
+    try:
+        with operation(factory, ws.regular_id) as session:
+            submit_license(session, ws.regular_id, DrivingLicenseRequest.model_validate(document()))
+            assert session.scalar(text("SELECT nullif(current_setting('app.user_event',true),'')")) is None
+        with factory.kw['bind'].connect() as conn:
+            assert conn.scalar(text("SELECT nullif(current_setting('app.actor_id',true),'')")) is None
+            assert conn.scalar(text("SELECT nullif(current_setting('app.user_event',true),'')")) is None
+    finally:
+        factory.kw['bind'].dispose()
     assert user_audit(ws)[-1][0] == ws.regular_id
+
 
 
 def test_operations_explicitly_use_read_committed_despite_connection_default(workspace, monkeypatch):
@@ -471,16 +478,16 @@ def test_sql_permissions_checks_and_repeat_setup(workspace):
     data, _ = submit(ws)
     schema = sql.Identifier(ws.settings.schema)
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for statement in ["UPDATE {}.driving_licenses SET issue_date=current_date", "DELETE FROM {}.license_categories",
+        for statement in ["UPDATE {}.users SET role='admin'", "DELETE FROM {}.users",
                           "INSERT INTO {}.audit_log(entity,entity_id,action) VALUES ('users',1,'UPDATE')"]:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql.SQL(statement).format(schema))
         conn.execute("CREATE TEMP TABLE users(id bigint,role text)")
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (ws.regular_id,))
         conn.execute("SET search_path=pg_temp,public")
-        with pytest.raises(psycopg.errors.RaiseException, match="FORBIDDEN"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(sql.SQL("SELECT * FROM {}.get_verification_card(%s,%s)").format(schema), (ws.regular_id, ws.regular_id))
-        with pytest.raises(psycopg.errors.RaiseException, match="FORBIDDEN"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(sql.SQL("SELECT * FROM {}.decide_verification(%s,%s,'approve',1,NULL)").format(schema), (ws.regular_id, ws.regular_id))
     before = state(ws)
     prepare_database(ws.settings.schema, ws.settings.password)

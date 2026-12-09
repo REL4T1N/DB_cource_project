@@ -1,10 +1,9 @@
-"""Account services over SQL-owned tables; document submission is still legacy."""
+"""Account services over SQL-owned tables."""
 import re
 
 from sqlalchemy import Date, cast, func, insert, null, select
 from sqlalchemy.exc import IntegrityError
 
-from app.database import call_function
 from app.errors import ApiError
 from app.orm import DrivingLicense, User
 from app.transactions import run_anonymous_operation
@@ -67,6 +66,18 @@ def provision_admin(session, request, password_hash):
     raise ApiError(409, 'ACCOUNT_EXISTS')
 
 
+def user_profile(session, user_id):
+    row = session.execute(select(
+        User.id, User.full_name, User.birth_date, User.phone, User.email, User.role,
+        User.verification_status, User.review_version, User.review_submitted_at,
+        User.decision_by, User.decision_at, User.decision_reason, User.rating,
+        select(DrivingLicense.user_id).where(DrivingLicense.user_id == User.id)
+        .exists().label('has_driving_license'),
+    ).where(User.id == user_id)).mappings().first()
+    result = dict(row) if row is not None else None
+    return result
+
+
 class Accounts:
     def __init__(self, settings, session_factory):
         self.settings = settings
@@ -89,22 +100,14 @@ class Accounts:
 
     def profile(self, user_id):
         with self.session_factory.begin() as session:
-            row = session.execute(select(
-                User.id, User.full_name, User.birth_date, User.phone, User.email, User.role,
-                User.verification_status, User.review_version, User.review_submitted_at,
-                User.decision_by, User.decision_at, User.decision_reason, User.rating,
-                select(DrivingLicense.user_id).where(DrivingLicense.user_id == User.id)
-                .exists().label('has_driving_license'),
-            ).where(User.id == user_id)).mappings().first()
-            result = dict(row) if row is not None else None
+            result = user_profile(session, user_id)
         return result
 
     def submit_license(self, actor_id, request):
-        result = call_function(self.settings, "submit_driving_license", (
-            actor_id, request.driving_license_id, request.issue_date, request.expiration_date,
-            request.categories))
-        profile = result["profile"]
-        return {**profile, "next_action": next_action(profile)}
+        from app.verifications import submit_license
+        from app.transactions import run_operation
+        profile = run_operation(self.session_factory, actor_id, 'submit_driving_license', submit_license, request)
+        return {**profile, 'next_action': next_action(profile)}
 
 
 def next_action(profile):

@@ -1,29 +1,23 @@
-"""Administrative database operations check the actor again inside SQL."""
-import psycopg
-from psycopg import sql
-from psycopg.rows import dict_row
-
+"""ORM document review and the remaining legacy client blocking operation."""
 from app.database import call_function
 from app.accounts import next_action
+from app.transactions import run_operation
+from app import verifications
 
 
 class Administration:
-    def __init__(self, settings):
+    def __init__(self, settings, session_factory):
         self.settings = settings
+        self.session_factory = session_factory
 
     def verifications(self, actor_id, query):
-        with psycopg.connect(**self.settings.connection_kwargs(), row_factory=dict_row) as conn:
-            result = conn.execute(sql.SQL("SELECT * FROM {}.list_verifications(%s,%s,%s,%s,%s)").format(
-                sql.Identifier(self.settings.schema)),
-                (actor_id, query.status, query.limit, query.offset, query.sort)).fetchone()
-        return {**result, "limit": query.limit, "offset": query.offset}
+        return run_operation(self.session_factory, actor_id, 'list_verifications', verifications.queue, query)
 
     def verification_card(self, actor_id, user_id):
-        return call_function(self.settings, "get_verification_card", (actor_id, user_id))["card"]
+        return run_operation(self.session_factory, actor_id, 'get_verification_card', verifications.card, user_id)
 
     def decide(self, actor_id, user_id, request):
-        return call_function(self.settings, "decide_verification", (
-            actor_id, user_id, request.decision, request.expected_version, request.reason))["profile"]
+        return run_operation(self.session_factory, actor_id, 'decide_verification', verifications.decide, user_id, request)
 
     def set_block(self, actor_id, user_id, request, *, blocked):
         profile = call_function(self.settings, 'set_client_block', (

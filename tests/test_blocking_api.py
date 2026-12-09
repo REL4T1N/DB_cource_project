@@ -206,7 +206,7 @@ def test_block_and_start_share_client_row_lock_in_both_orders(fleet, first):
             winning = pool.submit(calls[first])
             wait_for_lock(ws.settings, functions[first])
             waiting = pool.submit(calls[second])
-            wait_for_lock(ws.settings, functions[second])
+            wait_for_lock(ws.settings, functions[second], waiters=2 if functions[first] == functions[second] else 1)
         finally:
             blocker.commit()
         assert winning.result(timeout=10).status_code == (200 if first == 'block' else 201)
@@ -245,7 +245,7 @@ def test_waiting_operations_refresh_document_or_review_state(workspace, first):
     calls = {'block': lambda: block(ws, 1), 'approve': lambda: decide(ws, 1),
              'edit': lambda: ws.client.put('/me/driving-license', headers=ws.client_headers,
                                            json={**data, 'categories': ['C']})}
-    functions = {'block': 'set_client_block', 'approve': 'decide_verification', 'edit': 'submit_driving_license'}
+    functions = {'block': 'set_client_block', 'approve': 'users', 'edit': 'users'}
     second = 'approve' if first == 'block' else 'block'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.users WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))
@@ -253,7 +253,7 @@ def test_waiting_operations_refresh_document_or_review_state(workspace, first):
             winning = pool.submit(calls[first])
             wait_for_lock(ws.settings, functions[first])
             waiting = pool.submit(calls[second])
-            wait_for_lock(ws.settings, functions[second])
+            wait_for_lock(ws.settings, functions[second], waiters=2 if functions[first] == functions[second] else 1)
         finally:
             blocker.commit()
         assert winning.result(timeout=10).status_code == 200
@@ -330,7 +330,7 @@ def test_repeat_migrations_safe_search_path_and_sql_validation(workspace):
     assert state(ws) == before
     assert unblock(ws, 1).status_code == 200
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for command in ("UPDATE users SET verification_status='verified'", 'DELETE FROM audit_log'):
+        for command in ("UPDATE users SET role='admin'", 'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)
         signature = ws.settings.schema+'.set_client_block(bigint,bigint,integer,boolean,text)'

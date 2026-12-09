@@ -62,7 +62,7 @@ def test_unavailable_database_or_schema_is_sanitized_503(runtime, override, capl
     assert runtime.jwt_secret not in response.text + caplog.text
 
 
-@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '44_backend_roles.sql'])
+@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '45_verification_audit.sql', '46_backend_roles.sql'])
 def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime, version):
     table = sql.Identifier(runtime.schema, "schema_migrations")
     with psycopg.connect(autocommit=True) as admin, TestClient(create_app(runtime)) as client:
