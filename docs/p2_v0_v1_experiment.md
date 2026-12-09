@@ -64,6 +64,38 @@ EXECUTE для `carsharing_api`, без PUBLIC EXECUTE. Это необходи�
 роли. Неподготовленная схема останавливает запуск с инструкцией, до первого HTTP-запроса.
 Проверка выполняется при запуске; не отзывайте права у работающего экземпляра.
 
+## Локальный Linux: ошибка DOCKER-FORWARD
+
+Если Docker не может создать bridge-сеть с ошибкой `No chain/target/match by that name`
+для `DOCKER-FORWARD`, предусмотрен отдельный overlay. Он использует сеть хоста,
+сохраняет тот же том и `.env`, привязывает PostgreSQL к `127.0.0.1:55432`,
+экспериментальный API — к `127.0.0.1:8000`. Оба порта должны быть свободны.
+Этот вариант не требует перезапуска Docker или изменения iptables.
+
+Из корня репозитория выполняйте команды отдельными строками:
+
+```sh
+docker compose build api setup
+docker compose -f docker-compose.yml -f docker-compose.host.yml up -d db
+docker compose -f docker-compose.yml -f docker-compose.host.yml run --rm setup migrate
+docker compose -f docker-compose.yml -f docker-compose.host.yml run --rm --entrypoint python setup -m scripts.experiment_permissions enable
+docker compose -f docker-compose.yml -f docker-compose.host.yml up -d api
+```
+
+Swagger: http://localhost:8000/docs. `docker-compose.host.yml` уже выбирает
+экспериментальную фабрику; overlay `docker-compose.experiment.yml` здесь не нужен.
+При дальнейших командах используйте те же два `-f`. Для отзыва прав:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.host.yml stop api
+docker compose -f docker-compose.yml -f docker-compose.host.yml run --rm --entrypoint python setup -m scripts.experiment_permissions disable
+```
+
+Проверка этого варианта 9 декабря 2026 года: миграции и enable завершились успешно,
+`/health` и `/docs` вернули 200, OpenAPI содержит все 10 версионных маршрутов
+с обеими экспериментальными группами. Контейнеры проекта оставлены работающими
+для локального использования.
+
 ## Пять пар сценариев
 
 Заранее создайте **два независимых похожих набора**, например A для v0 и B для v1:
@@ -188,6 +220,6 @@ git diff --check
 Предупреждение Starlette относится к будущей замене httpx в TestClient.
 Полный лог — `/tmp/p2-experiment-full.log` на машине проверки; сборка —
 `/tmp/p2-experiment-build.log`. Тестовый контейнер после проверки удалён.
-Полный стек Compose с HTTP через опубликованный порт в этой проверке не запускался;
+Основной стек Compose с bridge-сетью и опубликованным портом в тестовой приёмке не запускался;
 HTTP-сценарии выполнены через TestClient с реальным ограниченным LOGIN PostgreSQL.
 Тесты внутри собранного Docker-образа отдельно не запускались.
