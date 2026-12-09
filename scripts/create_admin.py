@@ -1,4 +1,5 @@
 """Interactive operator command. Operator credentials are never inherited by HTTP."""
+from contextlib import contextmanager
 import getpass
 import sys
 import warnings
@@ -24,11 +25,35 @@ def provision_admin(settings, account, operator_user, operator_password):
     return result
 
 
+@contextmanager
+def utf8_terminal():
+    """Linux PTYs need IUTF8 to erase a whole Cyrillic character on Backspace."""
+    if sys.platform != 'linux':
+        yield
+        return
+    import termios
+    fd = sys.stdin.fileno()
+    original = termios.tcgetattr(fd)
+    configured = original.copy()
+    # Python's termios module does not expose IUTF8 on every Linux build.
+    configured[0] |= getattr(termios, 'IUTF8', 0x4000)
+    termios.tcsetattr(fd, termios.TCSANOW, configured)
+    try:
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, original)
+
+
 def main():
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print("An interactive terminal is required; run docker compose exec api python -m scripts.create_admin.",
               file=sys.stderr)
         return 2
+    with utf8_terminal():
+        return interactive_main()
+
+
+def interactive_main():
     try:
         settings = Settings.from_env()
         fields = {"full_name": input("Full name: "), "birth_date": input("Birth date (YYYY-MM-DD): "),
@@ -44,10 +69,18 @@ def main():
             account = RegisterRequest.model_validate({**fields, "password": password})
             operator_user = input("Database operator [postgres]: ").strip() or "postgres"
             operator_password = getpass.getpass("Database operator password: ")
+        # Reject malformed input before opening a database connection. Never
+        # repair or replace bytes silently, particularly in credentials.
+        for value in (*fields.values(), password, operator_user, operator_password):
+            value.encode('utf-8')
         result = provision_admin(settings, account, operator_user, operator_password)
     except ValidationError as error:
         names = sorted({str(item["loc"][0]) for item in error.errors()})
         print("Invalid account fields: " + ", ".join(names), file=sys.stderr)
+        return 2
+    except UnicodeError:
+        print("Invalid UTF-8 terminal input; retry in a UTF-8 terminal. No administrator was created.",
+              file=sys.stderr)
         return 2
     except ConfigurationError as error:
         print(str(error), file=sys.stderr)

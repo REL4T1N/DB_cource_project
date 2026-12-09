@@ -8,7 +8,7 @@ import time
 
 
 def run_admin_cli(settings, account, operator_user, operator_password, *, confirmation=None,
-                  expect_operator=True):
+                  expect_operator=True, command=None):
     import pty
     import termios
 
@@ -25,7 +25,7 @@ def run_admin_cli(settings, account, operator_user, operator_password, *, confir
         prompts.extend([("Database operator [postgres]: ", operator_user, False),
                         ("Database operator password: ", operator_password, True)])
     master, slave = pty.openpty()
-    process = subprocess.Popen([sys.executable, "-m", "scripts.create_admin"], env=env,
+    process = subprocess.Popen(command or [sys.executable, "-m", "scripts.create_admin"], env=env,
                                stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
     output = bytearray()
