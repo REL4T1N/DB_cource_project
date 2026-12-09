@@ -266,11 +266,15 @@ def test_simulator_cannot_be_changed_by_api_role(check):
         EXCEPTION WHEN insufficient_privilege THEN NULL;
         END;
     END $test$;
-    SELECT simulate_payment(10);
+    DO $test$ BEGIN
+        PERFORM simulate_payment(10);
+        RAISE EXCEPTION 'expected simulator EXECUTE to be denied';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END $test$;
     RESET ROLE;
-    SELECT decline FROM payment_simulator_config;
+    SELECT simulate_payment(10), decline FROM payment_simulator_config;
     """)
-    assert result.splitlines()[-2:] == ['succeeded', 'f']
+    assert result.splitlines()[-1] == 'succeeded|f'
 
 
 @pytest.mark.parametrize('setup,first,second,expected', [

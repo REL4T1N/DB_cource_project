@@ -115,19 +115,19 @@ def test_assignment_failure_rolls_back_and_retries(workspace,sqlstate,failures,s
 
 
 def test_exact_valid_until_boundary_with_frozen_database_clock(fleet):
-    from psycopg import sql
-    import psycopg
+    from sqlalchemy import event
     ws=fleet
     cutoff=db(ws,'SELECT clock_timestamp()')[0][0]
     promo=create(ws,valid_from=(cutoff-timedelta(days=1)).isoformat(),valid_until=cutoff.isoformat())
     assert assign(ws,promo).status_code==201
     db(ws,"UPDATE user_promocodes SET assigned_at=%s",(cutoff-timedelta(minutes=1),))
     # Freeze only the clock read in the isolated test schema; retain the production comparison.
-    with psycopg.connect() as conn:
-        definition=conn.execute("SELECT pg_get_functiondef(p.oid) FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname='start_rental'",(ws.settings.schema,)).fetchone()[0]
-        needle='started := clock_timestamp();'
-        assert needle in definition
-        conn.execute(definition.replace(needle,"started := '"+cutoff.isoformat()+"'::timestamptz;"))
+    engine = ws.client.app.state.rentals.session_factory.kw['bind']
+    @event.listens_for(engine, 'before_cursor_execute', retval=True)
+    def fixed_start_time(conn, cursor, statement, params, context, many):
+        if statement.startswith('SELECT clock_timestamp() AS'):
+            return 'SELECT %s::timestamptz', (cutoff,)
+        return statement, params
     before=state(ws)
     assert start(ws,promo_code=promo['code']).json()['code']=='INVALID_PROMOCODE'
     assert state(ws)==before

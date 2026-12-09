@@ -146,7 +146,7 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     trip = Rental(user_id=actor_id, vehicle_id=vehicle_id, tariff_id=tariff_id,
                   start_time=started, status='active', start_km=car.kilometrage,
                   start_fuel=car.fuel_level, billing_mode=tariff.billing_mode,
-                  unit_rate=tariff.unit_rate, discount_pct=promo.percent if promo else Decimal(0),
+                  unit_rate=tariff.unit_rate, discount_pct=promo.percent if promo else Decimal('0.00'),
                   start_key=request_key, start_payload=payload)
     session.add(trip)
     session.flush()
