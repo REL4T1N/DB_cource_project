@@ -87,15 +87,15 @@ def test_repeat_acl_and_safe_sql(workspace):
     for _ in range(2): prepare_database(ws.settings.schema,ws.settings.password)
     assert ws.client.get('/me/promocodes',headers=ws.client_headers).json()['total']==1
     with psycopg.connect(**ws.settings.connection_kwargs(),autocommit=True) as conn:
-        for statement in ('DELETE FROM promocodes','UPDATE user_promocodes SET assigned_at=now()'):
+        for statement in ('DELETE FROM user_promocodes','UPDATE user_promocodes SET assigned_at=now()'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege): conn.execute(statement)
         names=['save_promocode','promocode_card','assign_promocode','list_promocodes']
-        rows=conn.execute("SELECT has_function_privilege('public',p.oid,'EXECUTE'),prosecdef,proconfig FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname=ANY(%s)",(ws.settings.schema,names)).fetchall()
-        assert len(rows)==4 and all(not public and definer and 'pg_temp' in config[0] for public,definer,config in rows)
+        rows=conn.execute("SELECT has_function_privilege('public',p.oid,'EXECUTE'),has_function_privilege(current_user,p.oid,'EXECUTE') FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname=ANY(%s)",(ws.settings.schema,names)).fetchall()
+        assert len(rows)==4 and all(not public and not backend for public,backend in rows)
         conn.execute('CREATE TEMP TABLE users(id bigint,role text)')
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')",(ws.regular_id,))
         conn.execute('SET search_path=pg_temp,public')
-        with pytest.raises(psycopg.errors.RaiseException,match='FORBIDDEN'):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(sql.SQL('SELECT * FROM {}.assign_promocode(%s,%s,%s)').format(sql.Identifier(ws.settings.schema)),(ws.regular_id,ws.regular_id,promo['id']))
 
 @pytest.mark.parametrize('sqlstate,failures,status',[('40001',1,201),('40P01',2,201),('40001',3,503),('XX000',1,500)])

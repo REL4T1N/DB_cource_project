@@ -24,6 +24,8 @@ from app.catalog import Catalog
 from app.routers.catalog import router as catalog_router
 from app.promocodes import router as promocodes_router
 from app.offers import router as offers_router
+from app.offer_operations import Offers
+from app.promocode_operations import Promocodes
 from app.vehicles import Vehicles
 from app.routers.vehicles import router as vehicles_router
 
@@ -75,6 +77,8 @@ Idempotency-Key сохраняйте для повтора тех же данн�
     app.state.maintenance = Maintenance(config, session_factory)
     app.state.catalog = Catalog(config, session_factory)
     app.state.vehicles = Vehicles(config, session_factory)
+    app.state.offers = Offers(session_factory)
+    app.state.promocodes = Promocodes(session_factory)
     app.include_router(router)
     app.include_router(admin_router)
     app.include_router(rentals_router)

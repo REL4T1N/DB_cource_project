@@ -11,7 +11,8 @@ from psycopg.types.json import set_json_loads
 from app.rental_start import run_start_rental
 from app.rental_finish import run_finish_rental
 from app.payments import run_retry_payment
-from app.database import call_function
+from app.offer_operations import available_services, available_tariffs
+from app.transactions import run_operation
 from app.errors import ApiError
 
 
@@ -53,19 +54,12 @@ class Rentals:
         return result
 
     def tariffs(self, actor_id, vehicle_id, query):
-        items = call_function(self.settings, 'available_vehicle_tariffs', (actor_id, vehicle_id))['items']
-        if query.sort == '-id':
-            items.reverse()
-        return {'items': items[query.offset:query.offset + query.limit], 'total': len(items),
-                'limit': query.limit, 'offset': query.offset}
+        return run_operation(self.session_factory, actor_id, 'offers', available_tariffs, vehicle_id, query)
 
     def services(self, query):
-        filters = [('enabled=%s', True)]
-        if query.enabled is not None:
-            filters.append(('enabled=%s', query.enabled))
-        if query.name is not None:
-            filters.append(('strpos(lower(name),lower(%s))>0', query.name))
-        return self._page('services', query, filters)
+        with self.session_factory.begin() as session:
+            result = available_services(session, query)
+        return result
 
     def start(self, actor_id, body, key):
         result = run_start_rental(self.session_factory, actor_id, body.vehicle_id, body.tariff_id, body.service_ids, body.promo_code, key)
