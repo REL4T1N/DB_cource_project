@@ -31,6 +31,33 @@ def make_session_factory(settings, *, poolclass=QueuePool):
 
 
 @contextmanager
+def anonymous_operation(session_factory):
+    """Explicit transaction for registration/operator work, without an actor.
+
+    Authenticated commands must continue to use operation(), which rejects a
+    missing identity. Clear local context even when a pooled connection is used.
+    """
+    with session_factory.begin() as session:
+        session.execute(text("SELECT set_config('app.actor_id', '', true)"))
+        yield session
+
+
+def run_anonymous_operation(session_factory, service, *args):
+    """Retry only aborted transactions; return only after successful COMMIT."""
+    for attempt in range(3):
+        try:
+            with anonymous_operation(session_factory) as session:
+                result = service(session, *args)
+            return result
+        except DBAPIError as error:
+            if getattr(error.orig, 'sqlstate', None) not in {'40001', '40P01'}:
+                raise
+            if attempt == 2:
+                raise ApiError(503, 'TEMPORARILY_UNAVAILABLE') from None
+            time.sleep(0.025 * (attempt + 1))
+
+
+@contextmanager
 def operation(session_factory, actor_id):
     """Yield one Session, commit on exit, rollback on any error (including commit).
 

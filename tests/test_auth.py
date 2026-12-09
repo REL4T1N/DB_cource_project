@@ -15,8 +15,10 @@ from psycopg import sql
 import pytest
 
 from app.config import Settings
+from app.accounts import Accounts
 from app.main import create_app
 from app.security import verify_password
+from app.transactions import make_session_factory
 from scripts.manage_db import BACKEND, OWNER, ROOT, prepare_database
 from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
 
@@ -351,29 +353,31 @@ def test_api_database_failure_is_generic_500(auth_settings):
     assert auth_settings.password not in response.text
 
 
-def test_account_functions_are_narrow_and_ignore_temp_objects(client, auth_settings):
+def test_orm_accounts_are_qualified_and_legacy_execute_is_revoked(client, auth_settings):
     data, user_id = register(client)
     schema = sql.Identifier(auth_settings.schema)
     with psycopg.connect(**auth_settings.connection_kwargs(), autocommit=True) as backend:
-        for command in ["SELECT password_hash FROM {}.users", "UPDATE {}.users SET role='admin'",
-                        "INSERT INTO {}.users(full_name) VALUES ('Forbidden')"]:
+        for command in ["UPDATE {}.users SET role='admin'",
+                        "SELECT * FROM {}.register_client(NULL,NULL,NULL,NULL,NULL)",
+                        "SELECT * FROM {}.find_account_credentials('fake@example.test')",
+                        "SELECT * FROM {}.get_user_profile(1)"]:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 backend.execute(sql.SQL(command).format(schema))
-        backend.execute("CREATE TEMP TABLE users(id bigint,email text,password_hash text,role text)")
-        backend.execute("INSERT INTO pg_temp.users VALUES (999,'fake@example.test','forged','admin')")
-        backend.execute("SET search_path=pg_temp,public")
-        actual = backend.execute(sql.SQL("SELECT * FROM {}.get_user_profile(%s)").format(schema), (user_id,)).fetchone()
-        assert actual[0] == user_id and actual[5] == "client"
-        credentials = backend.execute(sql.SQL("SELECT * FROM {}.find_account_credentials(%s)").format(schema), (data["email"],)).fetchone()
-        assert credentials[0] == user_id and verify_password(data["password"], credentials[1])
-        assert backend.execute(sql.SQL("SELECT * FROM {}.find_account_credentials('fake@example.test')").format(schema)).fetchone() is None
-        metadata = backend.execute("""SELECT bool_and(p.prosecdef AND p.proconfig IS NOT NULL
-            AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
-                            WHERE a.grantee=0 AND a.privilege_type='EXECUTE'))
-            FROM pg_proc p WHERE p.pronamespace=%s::regnamespace
-            AND p.proname IN ('register_client','find_account_credentials','get_user_profile')""",
-            (auth_settings.schema,)).fetchone()[0]
-        assert metadata
+    factory = make_session_factory(auth_settings)
+    try:
+        with factory.kw['bind'].begin() as connection:
+            from sqlalchemy import text
+            connection.execute(text('CREATE TEMP TABLE users(id bigint,email text,password_hash text,role text)'))
+            connection.execute(text("INSERT INTO pg_temp.users VALUES (999,'fake@example.test','forged','admin')"))
+            connection.execute(text('SET search_path=pg_temp,public'))
+        accounts = Accounts(auth_settings, factory)
+        actual = accounts.profile(user_id)
+        assert actual['id'] == user_id and actual['role'] == 'client'
+        credentials = accounts.credentials(data['email'])
+        assert credentials['id'] == user_id and verify_password(data['password'], credentials['password_hash'])
+        assert accounts.credentials('fake@example.test') is None
+    finally:
+        factory.kw['bind'].dispose()
 
 
 def test_upgrade_tb01_and_repeat_acl_preserve_history_and_accounts(auth_settings):
@@ -386,7 +390,7 @@ def test_upgrade_tb01_and_repeat_acl_preserve_history_and_accounts(auth_settings
                     schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
                 admin.execute("CREATE TABLE schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp)")
                 for filename in MIGRATIONS:
-                    if filename == "15_accounts.sql":
+                    if filename in {"15_accounts.sql", "43_orm_accounts.sql"}:
                         continue
                     admin.execute((ROOT / "sql" / filename).read_text(encoding="utf-8"))
                     admin.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (filename,))

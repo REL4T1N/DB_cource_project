@@ -62,14 +62,15 @@ def test_unavailable_database_or_schema_is_sanitized_503(runtime, override, capl
     assert runtime.jwt_secret not in response.text + caplog.text
 
 
-def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime):
+@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '44_backend_roles.sql'])
+def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime, version):
     table = sql.Identifier(runtime.schema, "schema_migrations")
     with psycopg.connect(autocommit=True) as admin, TestClient(create_app(runtime)) as client:
-        admin.execute(sql.SQL("DELETE FROM {} WHERE version='11_indexes.sql'").format(table))
+        admin.execute(sql.SQL("DELETE FROM {} WHERE version=%s").format(table), (version,))
         try:
             assert client.get("/health").status_code == 503
         finally:
-            admin.execute(sql.SQL("INSERT INTO {} (version) VALUES ('11_indexes.sql')").format(table))
+            admin.execute(sql.SQL("INSERT INTO {} (version) VALUES (%s)").format(table), (version,))
         admin.execute(sql.SQL("REVOKE SELECT (version) ON {} FROM carsharing_api").format(table))
         try:
             assert client.get("/health").status_code == 503
@@ -78,7 +79,7 @@ def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime):
         assert client.get("/health").status_code == 200
 
 
-def test_runtime_role_owns_nothing_and_cannot_write_or_read_secrets(runtime):
+def test_runtime_role_owns_nothing_and_cannot_escalate_or_write_audit(runtime):
     with psycopg.connect(**runtime.connection_kwargs(), autocommit=True) as conn:
         assert conn.execute("""SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls
             FROM pg_roles WHERE rolname=current_user""").fetchone() == (False,) * 5
@@ -94,7 +95,10 @@ def test_runtime_role_owns_nothing_and_cannot_write_or_read_secrets(runtime):
             (runtime.schema,)).fetchone()
         assert legacy == (5, False)
         commands = [
-            "SELECT password_hash FROM users",
+            "INSERT INTO users(full_name,birth_date,phone,email,password_hash,role) "
+            "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','admin')",
+            "INSERT INTO users(full_name,birth_date,phone,email,password_hash,verification_status) "
+            "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','verified')",
             "UPDATE users SET role='admin'", "UPDATE vehicles SET vin='forbidden'",
             "DELETE FROM rentals", "DELETE FROM payments", "DELETE FROM maintenance",
             "INSERT INTO audit_log DEFAULT VALUES", "DELETE FROM audit_log",

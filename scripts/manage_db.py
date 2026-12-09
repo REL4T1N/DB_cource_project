@@ -9,6 +9,7 @@ import psycopg
 from psycopg import sql
 
 from app.config import ConfigurationError, schema_name
+from scripts.migrate import ACL_VERSION, MIGRATIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "carsharing_owner"
@@ -83,13 +84,14 @@ def prepare_database(schema, password):
         with conn.transaction():
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
-            for name in ("13_roles.sql", "14_runtime_roles.sql", "16_account_roles.sql",
-                         "18_administration_roles.sql", "20_verification_roles.sql",
-                         "22_rental_catalog_roles.sql", "24_revenue_report_roles.sql",
-                         "26_maintenance_roles.sql", "28_current_debts_roles.sql",
-                         "30_client_blocking_roles.sql", "32_brand_model_roles.sql", "34_vehicle_roles.sql", "36_offer_roles.sql", "38_promocode_roles.sql", "40_analytics_roles.sql",
-                         "42_operation_roles.sql"):
-                conn.execute((ROOT / "sql" / name).read_text(encoding="utf-8"))
+            applied = {row[0] for row in conn.execute('SELECT version FROM schema_migrations')}
+            if not set(MIGRATIONS).issubset(applied):
+                raise ConfigurationError('Current ACL requires the complete schema migration history')
+            # One current snapshot, reapplied atomically. Never replay legacy
+            # grants that revoke ORM rights or refer to retired functions.
+            conn.execute((ROOT / 'sql' / ACL_VERSION).read_text(encoding='utf-8-sig'))
+            conn.execute('INSERT INTO schema_migrations(version) VALUES (%s) ON CONFLICT DO NOTHING',
+                         (ACL_VERSION,))
 
 
 def seed_demo(schema):
