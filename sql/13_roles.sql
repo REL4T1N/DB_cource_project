@@ -3,7 +3,6 @@
 DO $roles$
 DECLARE
     target_schema text := current_schema();
-    signature text;
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='carsharing_api') THEN
         CREATE ROLE carsharing_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
@@ -28,20 +27,6 @@ BEGIN
     EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM PUBLIC, carsharing_api', target_schema);
     EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %I FROM PUBLIC, carsharing_api', target_schema);
     EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC, carsharing_api', target_schema);
-    -- pg_catalog первым, доверенная схема второй, pg_temp явно последним.
-    -- PUBLIC и API не могут создавать объекты в доверенной схеме.
-    FOREACH signature IN ARRAY ARRAY[
-        'start_rental(bigint,bigint,bigint,bigint[],text,uuid)',
-        'finish_rental(bigint,bigint,integer,smallint,uuid)',
-        'retry_payment(bigint,bigint,uuid)',
-        'open_maintenance(bigint,bigint,text,uuid)',
-        'close_maintenance(bigint,bigint,integer,smallint,uuid)'
-    ] LOOP
-        EXECUTE format('ALTER FUNCTION %I.%s SECURITY DEFINER', target_schema, signature);
-        EXECUTE format('ALTER FUNCTION %I.%s SET search_path = pg_catalog, %I, pg_temp',
-                       target_schema, signature, target_schema);
-        EXECUTE format('GRANT EXECUTE ON FUNCTION %I.%s TO carsharing_api', target_schema, signature);
-    END LOOP;
     -- Историю API фильтрует по actor_id из проверенного токена; роль общая для backend.
     EXECUTE format('GRANT SELECT ON %I.v_available_vehicles, %I.v_rental_details,
         %I.mv_monthly_revenue, %I.brands, %I.models, %I.tariffs, %I.services TO carsharing_api',

@@ -20,6 +20,7 @@ MIGRATIONS = (
     "35_offer_crud.sql",
     "37_promocodes.sql",
     "39_analytics_reports.sql",
+    "41_operation_views.sql",
 )
 
 
@@ -35,8 +36,18 @@ def migrate():
         version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp);"""]
     # Обновления функций применяются отдельно от уже установленных миграций, сохраняя данные.
     versions = [(filename, filename) for filename in MIGRATIONS]
-    versions.extend(FUNCTION_UPDATES)
+    # Historical 08 updates precede the cutover that revokes their ACL.
+    index = MIGRATIONS.index("08_functions.sql") + 1
+    versions[index:index] = FUNCTION_UPDATES
     for version, filename in versions:
+        # A damaged ledger must never reinstall retired functions after cutover.
+        if filename == "08_functions.sql":
+            steps.append(f"""DO $$ BEGIN
+                IF EXISTS (SELECT FROM schema_migrations WHERE version='41_operation_views.sql')
+                    AND NOT EXISTS (SELECT FROM schema_migrations WHERE version='{version}') THEN
+                    RAISE EXCEPTION 'Incomplete pre-cutover migration history';
+                END IF;
+            END $$;""")
         steps += [f"SELECT NOT EXISTS(SELECT FROM schema_migrations WHERE version='{version}') AS pending \\gset",
                   "\\if :pending", (SQL / filename).read_text(encoding="utf-8"),
                   f"INSERT INTO schema_migrations(version) VALUES ('{version}');", "\\endif"]

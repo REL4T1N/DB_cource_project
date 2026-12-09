@@ -1,5 +1,6 @@
 from typing import Literal
 
+from sqlalchemy.pool import NullPool
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -12,6 +13,7 @@ from app.errors import install_error_handlers
 from app.routers.auth import router
 from app.routers.admin import router as admin_router
 from app.security import Tokens
+from app.transactions import make_session_factory
 from app.rentals import Rentals
 from app.routers.rentals import router as rentals_router
 from app.reports import Reports
@@ -58,7 +60,7 @@ def create_app(settings=None):
    при 15% с новым UUID — 200 и available. Повтор возврата со старым UUID сохраняет чек.
 7. Отчёты 1/3/9 не принимают период; 2/4/5/6/7/8 требуют from/to со смещением.
    Отчёт 4 учитывает текущие успешные оплаты. Технический откат после INSERT платежа
-   воспроизводится изолированной командой `python -m scripts.verify_delivery` из README.
+   проверяется тестом `test_technical_failure_after_payment_rolls_back_everything_and_same_key_succeeds`.
 
 Idempotency-Key сохраняйте для повтора тех же данных; для новой операции создавайте новый UUID.
 Демонстрационные аналитические аккаунты не имеют выданных паролей.
@@ -67,9 +69,10 @@ Idempotency-Key сохраняйте для повтора тех же данн�
     app.state.accounts = Accounts(config)
     app.state.tokens = Tokens(config)
     app.state.administration = Administration(config)
-    app.state.rentals = Rentals(config)
+    session_factory = make_session_factory(config, poolclass=NullPool)
+    app.state.rentals = Rentals(config, session_factory)
     app.state.reports = Reports(config)
-    app.state.maintenance = Maintenance(config)
+    app.state.maintenance = Maintenance(config, session_factory)
     app.state.catalog = Catalog(config)
     app.state.vehicles = Vehicles(config)
     app.include_router(router)

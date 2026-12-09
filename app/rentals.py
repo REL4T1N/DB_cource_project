@@ -8,12 +8,16 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import set_json_loads
 
+from app.rental_start import run_start_rental
+from app.rental_finish import run_finish_rental
+from app.payments import run_retry_payment
 from app.database import call_function
 from app.errors import ApiError
 
 
 class Rentals:
-    def __init__(self, settings):
+    def __init__(self, settings, session_factory):
+        self.session_factory = session_factory
         self.settings = settings
 
     def _read(self, statement, parameters):
@@ -63,15 +67,13 @@ class Rentals:
         return self._page('services', query, filters)
 
     def start(self, actor_id, body, key):
-        result = call_function(self.settings, 'start_rental', (
-            actor_id, body.vehicle_id, body.tariff_id, body.service_ids, body.promo_code, key))
+        result = run_start_rental(self.session_factory, actor_id, body.vehicle_id, body.tariff_id, body.service_ids, body.promo_code, key)
         result['vehicle_id'] = result.pop('selected_vehicle_id')
         result['tariff_id'] = result.pop('selected_tariff_id')
         return result
 
     def finish(self, actor_id, rental_id, body, key):
-        result = call_function(self.settings, 'finish_rental', (
-            actor_id, rental_id, body.end_km, body.end_fuel, key))
+        result = run_finish_rental(self.session_factory, actor_id, rental_id, body.end_km, body.end_fuel, key)
         result['rental_id'] = result.pop('finished_rental_id')
         result['end_km'] = result.pop('final_km')
         result['end_fuel'] = result.pop('final_fuel')
@@ -91,7 +93,7 @@ class Rentals:
         return self._page('v_rental_cards', query, filters)
 
     def retry_payment(self, actor_id, rental_id, key):
-        result = call_function(self.settings, 'retry_payment', (actor_id, rental_id, key))
+        result = run_retry_payment(self.session_factory, actor_id, rental_id, key)
         result['rental_id'] = result.pop('paid_rental_id')
         return result
 

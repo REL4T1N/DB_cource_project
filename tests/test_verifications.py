@@ -285,16 +285,16 @@ def test_two_administrators_decide_once_and_stale_version_is_conflict(workspace)
     assert decide(ws, 2).json() == {"code": "REVIEW_CHANGED"}
 
 
-def wait_for_lock(settings, function):
+def wait_for_lock(settings, relation_or_function, *, waiters=1):
     deadline = time.monotonic() + 2
     with psycopg.connect(autocommit=True) as conn:
         while time.monotonic() < deadline:
-            if conn.execute("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pid<>pg_backend_pid() "
-                            "AND wait_event_type='Lock' AND query LIKE %s)",
-                            (f'%"{settings.schema}"."{function}"%',)).fetchone()[0]:
+            if conn.execute("SELECT count(*) >= %s FROM pg_stat_activity WHERE pid<>pg_backend_pid() "
+                            """AND wait_event_type='Lock' AND strpos(replace(query,'"',''),%s)>0""",
+                            (waiters, f'{settings.schema}.{relation_or_function}')).fetchone()[0]:
                 return
             time.sleep(0.01)
-    raise AssertionError("Operation did not reach the shared user row lock")
+    raise AssertionError("Operation did not reach the expected database lock")
 
 
 def test_edit_queued_before_approval_prevents_unreviewed_data_being_approved(workspace):
@@ -351,14 +351,14 @@ def test_document_submission_waits_for_start_and_rejects_active_rental(workspace
     assert decide(ws, 1).status_code == 200
     car, tariff = fleet(ws)
     before = card(ws)
-    with psycopg.connect(**ws.settings.connection_kwargs()) as started, ThreadPoolExecutor(max_workers=1) as pool:
-        started.execute(sql.SQL("SELECT * FROM {}.start_rental(%s,%s,%s,ARRAY[]::bigint[],NULL,%s)").format(sql.Identifier(ws.settings.schema)),
-                        (ws.regular_id, car, tariff, uuid4()))
-        try:
+    from app.rental_start import start_rental
+    from app.transactions import operation
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with operation(ws.client.app.state.rentals.session_factory, ws.regular_id) as session:
+            start_rental(session, ws.regular_id, car, tariff, [], None, uuid4())
             editing = pool.submit(ws.client.put, "/me/driving-license", json={**data, "categories": ["C"]}, headers=ws.client_headers)
             wait_for_lock(ws.settings, "submit_driving_license")
-        finally:
-            started.commit()
         response = editing.result(timeout=10)
         assert response.status_code == 409 and response.json()["code"] == "ACTIVE_RENTAL"
     assert card(ws) == before

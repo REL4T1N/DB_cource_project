@@ -363,7 +363,7 @@ def test_report_permissions_search_path_and_repeated_acl(fleet):
     assert state(ws) == before
     assert revenue(ws).json()['items'][0]['revenue'] == '99.90'
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for command in ('SELECT * FROM payments', 'UPDATE payment_simulator_config SET decline=true',
+        for command in ('UPDATE payments SET amount=0', 'UPDATE payment_simulator_config SET decline=true',
                         'REFRESH MATERIALIZED VIEW mv_monthly_revenue'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)

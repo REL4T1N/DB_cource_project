@@ -365,17 +365,21 @@ def test_real_transaction_failures_retry_only_allowed_states_and_rollback(fleet,
 
 def test_repeat_migrations_preserve_start_and_restore_feature_acl(fleet):
     ws = fleet
-    trip = start(ws).json()
+    key = uuid4()
+    rental_id = db(ws, 'SELECT rental_id FROM start_rental(%s,%s,%s,NULL,NULL,%s)',
+                   (ws.regular_id, ws.vehicles[0], ws.tariffs[0], key))[0][0]
     before = business_state(ws)
     prepare_database(ws.settings.schema, ws.settings.password)
     prepare_database(ws.settings.schema, ws.settings.password)
+    replay = start(ws, key=key)
+    assert replay.status_code == 201 and replay.json()['rental_id'] == rental_id
     assert business_state(ws) == before
     assert ws.client.get('/health').status_code == 200
     assert ws.client.get('/vehicles/available', headers=ws.client_headers).status_code == 200
     assert ws.client.get(f'/vehicles/{ws.vehicles[1]}/tariffs', headers=ws.client_headers).status_code == 200
-    assert ws.client.get(f"/rentals/{trip['rental_id']}", headers=ws.client_headers).status_code == 200
+    assert ws.client.get(f'/rentals/{rental_id}', headers=ws.client_headers).status_code == 200
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for command in ('SELECT * FROM vehicles', 'SELECT * FROM payments', 'UPDATE rentals SET status=\'completed\'',
+        for command in ('SELECT * FROM vehicles', 'DELETE FROM payments', 'UPDATE rentals SET start_km=0',
                         'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)

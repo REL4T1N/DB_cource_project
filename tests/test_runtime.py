@@ -88,11 +88,17 @@ def test_runtime_role_owns_nothing_and_cannot_write_or_read_secrets(runtime):
         assert not conn.execute("""SELECT EXISTS(SELECT FROM pg_class c JOIN pg_roles r ON r.oid=c.relowner
             WHERE c.relnamespace=%s::regnamespace AND r.rolname=current_user)""",
             (runtime.schema,)).fetchone()[0]
+        legacy = conn.execute("""SELECT count(*), bool_or(has_function_privilege(current_user,p.oid,'EXECUTE'))
+            FROM pg_proc p WHERE pronamespace=%s::regnamespace
+              AND proname IN ('start_rental','finish_rental','retry_payment','open_maintenance','close_maintenance')""",
+            (runtime.schema,)).fetchone()
+        assert legacy == (5, False)
         commands = [
             "SELECT password_hash FROM users",
-            "UPDATE users SET role='admin'", "UPDATE vehicles SET status='available'",
+            "UPDATE users SET role='admin'", "UPDATE vehicles SET vin='forbidden'",
             "DELETE FROM rentals", "DELETE FROM payments", "DELETE FROM maintenance",
-            "DELETE FROM audit_log", "UPDATE payment_simulator_config SET decline=true",
+            "INSERT INTO audit_log DEFAULT VALUES", "DELETE FROM audit_log",
+            "UPDATE lock_users SET role='admin'", "UPDATE payment_simulator_config SET decline=true",
             "INSERT INTO brands(name) VALUES ('Forbidden')",
             "SELECT applied_at FROM schema_migrations",
             "CREATE TABLE forbidden(id integer)", "SET ROLE carsharing_owner",

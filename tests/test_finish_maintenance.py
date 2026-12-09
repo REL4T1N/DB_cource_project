@@ -266,11 +266,15 @@ def test_simulator_cannot_be_changed_by_api_role(check):
         EXCEPTION WHEN insufficient_privilege THEN NULL;
         END;
     END $test$;
-    SELECT simulate_payment(10);
+    DO $test$ BEGIN
+        PERFORM simulate_payment(10);
+        RAISE EXCEPTION 'expected simulator EXECUTE to be denied';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END $test$;
     RESET ROLE;
-    SELECT decline FROM payment_simulator_config;
+    SELECT simulate_payment(10), decline FROM payment_simulator_config;
     """)
-    assert result.splitlines()[-2:] == ['succeeded', 'f']
+    assert result.splitlines()[-1] == 'succeeded|f'
 
 
 @pytest.mark.parametrize('setup,first,second,expected', [
@@ -361,13 +365,14 @@ def test_upgrade_from_start_rental_preserves_data_and_repeats(monkeypatch):
     try:
         monkeypatch.setenv('PGOPTIONS', f'-c search_path={schema}')
         sources = []
-        for filename in MIGRATIONS:
+        pre_cutover = MIGRATIONS[:MIGRATIONS.index("41_operation_views.sql")]
+        for filename in pre_cutover:
             source = (SQL / filename).read_text()
             if filename == '08_functions.sql':
                 source = source.split('-- Режим меняет')[0]
             sources.append(source)
         run('CREATE TABLE schema_migrations(version text PRIMARY KEY);' + '\n'.join(sources) +
-            '\n'.join(f"INSERT INTO schema_migrations VALUES('{f}');" for f in MIGRATIONS) +
+            '\n'.join(f"INSERT INTO schema_migrations VALUES('{f}');" for f in pre_cutover) +
             "INSERT INTO schema_migrations VALUES('08_functions.sql:start_rental_v1');" +
             (ROOT / 'tests/control.sql').read_text() + START)
         original = run('SELECT row_to_json(r) FROM rentals r ORDER BY id;', tuples=True)

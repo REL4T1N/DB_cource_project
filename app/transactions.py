@@ -1,9 +1,10 @@
-"""Opt-in transaction foundation; not connected to the HTTP application yet."""
+"""Transaction boundary for Python operations."""
 from contextlib import contextmanager
 import time
 
 import psycopg
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import QueuePool
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 
@@ -13,8 +14,8 @@ from app.database import FUNCTION_CONFLICTS
 from app.errors import ApiError
 
 
-def make_session_factory(settings):
-    """One engine/pool per application lifetime; caller disposes factory.kw['bind'].
+def make_session_factory(settings, *, poolclass=QueuePool):
+    """One engine per application. The HTTP factory uses NullPool for per-operation connections.
 
     Reuse libpq settings, including search_path/timezone/timeout, without building
     a password-bearing URL. ORM table names are explicitly schema qualified.
@@ -23,7 +24,7 @@ def make_session_factory(settings):
     engine = create_engine(
         'postgresql+psycopg://',
         creator=lambda: psycopg.connect(**settings.connection_kwargs()),
-        isolation_level='READ COMMITTED', hide_parameters=True,
+        poolclass=poolclass, isolation_level='READ COMMITTED', hide_parameters=True,
         execution_options={'schema_translate_map': {SCHEMA: settings.schema}},
     )
     return sessionmaker(bind=engine, expire_on_commit=False)

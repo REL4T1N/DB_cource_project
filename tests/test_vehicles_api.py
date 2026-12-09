@@ -264,7 +264,7 @@ def test_model_change_and_first_start_serialize_on_vehicle(garage, first):
     ws.vehicles = [car['id']]
     other = catalog_create(ws, 'models', brand_id=ws.brand, name='Category C', category='C')
     calls = {'start': lambda: start(ws), 'patch': lambda: patch(ws, car['id'], model_id=other['id'])}
-    functions = {'start': 'start_rental', 'patch': 'patch_vehicle'}
+    functions = {'start': 'vehicles', 'patch': 'patch_vehicle'}
     second = 'patch' if first == 'start' else 'start'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.vehicles WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (car['id'],))
@@ -289,7 +289,7 @@ def test_delete_and_first_start_share_vehicle_lock(garage, first):
     car = create_vehicle(ws)
     ws.vehicles = [car['id']]
     calls = {'start': lambda: start(ws), 'delete': lambda: ws.client.delete(f'/admin/vehicles/{car["id"]}', headers=ws.headers)}
-    functions = {'start': 'start_rental', 'delete': 'delete_vehicle'}
+    functions = {'start': 'vehicles', 'delete': 'delete_vehicle'}
     second = 'delete' if first == 'start' else 'start'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.vehicles WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (car['id'],))
@@ -406,8 +406,8 @@ def test_migrations_acl_direct_sql_and_temporary_schema_defense(garage):
     assert ws.client.get('/admin/vehicles', headers=ws.headers).json()['total'] == 1
     assert patch(ws, car['id'], fuel_type='diesel').status_code == 200
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for statement in ('SELECT * FROM vehicles', 'UPDATE vehicles SET fuel_level=100',
-                          'DELETE FROM vehicles', 'INSERT INTO maintenance DEFAULT VALUES', 'DELETE FROM audit_log'):
+        for statement in ('SELECT * FROM vehicles', 'UPDATE vehicles SET manufacture_year=2020',
+                          'DELETE FROM vehicles', 'DELETE FROM maintenance', 'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
         names = ['create_vehicle', 'patch_vehicle', 'delete_vehicle', 'get_vehicle_card', 'list_vehicles']

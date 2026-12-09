@@ -1,9 +1,10 @@
-"""Opt-in Python return operation; result fields match SQL finish_rental."""
+"""Python return operation; result fields match SQL finish_rental."""
 from decimal import Decimal
 
 from sqlalchemy import func, select, text
 
-from app.orm import Maintenance, Payment, Rental, RentalService, User, Vehicle
+from app.lock_views import lock_client
+from app.orm import Maintenance, Payment, Rental, RentalService, Vehicle
 from app.payments import record_payment
 from app.pricing import calculate_price
 from app.rental_start import locked, reject
@@ -32,7 +33,7 @@ def finish_rental(session, actor_id, rental_id, end_km, end_fuel, request_key):
     first payment reconstruct the original receipt, regardless of current debt,
     car state or subsequent trips. Caller must roll back on every exception.
     """
-    client = locked(session, User, User.id == actor_id)
+    client = lock_client(session, actor_id)
     if client is None:
         reject('NOT_FOUND', 'actor_id')
     if client.role != 'client':
