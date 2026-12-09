@@ -4,6 +4,7 @@ import json
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 import psycopg
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 
 class ApiError(Exception):
@@ -27,6 +28,14 @@ def install_error_handlers(app):
         errors = [{"loc": list(item["loc"]), "type": item["type"], "msg": item["msg"]}
                   for item in error.errors()]
         return JSONResponse(status_code=422, content={"code": "VALIDATION_ERROR", "errors": errors})
+
+    @app.exception_handler(NoResultFound)
+    async def missing_database_row(request, error):
+        return JSONResponse(status_code=500, content={"code": "INTERNAL_ERROR"})
+
+    @app.exception_handler(DBAPIError)
+    async def orm_database_error(request, error):
+        return await database_error_handler(request, error.orig)
 
     @app.exception_handler(psycopg.Error)
     async def database_error_handler(request, error):

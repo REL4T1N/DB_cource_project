@@ -25,7 +25,7 @@ def reject(code, field):
         'DRIVER_NOT_ELIGIBLE': 403, 'ACTIVE_RENTAL': 409,
         'OUTSTANDING_DEBT': 409, 'VEHICLE_UNAVAILABLE': 409,
         'TARIFF_UNAVAILABLE': 409, 'KEY_REUSED': 409,
-        'ALREADY_CLOSED': 409, 'RENTAL_NOT_COMPLETED': 409, 'ALREADY_PAID': 409,
+        'FUEL_TOO_LOW': 409, 'ALREADY_CLOSED': 409, 'RENTAL_NOT_COMPLETED': 409, 'ALREADY_PAID': 409,
     }.get(code, 422)
     raise ApiError(status, code, field=field)
 

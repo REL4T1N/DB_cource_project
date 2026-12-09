@@ -12,6 +12,7 @@ from app.errors import install_error_handlers
 from app.routers.auth import router
 from app.routers.admin import router as admin_router
 from app.security import Tokens
+from app.transactions import make_session_factory
 from app.rentals import Rentals
 from app.routers.rentals import router as rentals_router
 from app.reports import Reports
@@ -67,9 +68,10 @@ Idempotency-Key сохраняйте для повтора тех же данн�
     app.state.accounts = Accounts(config)
     app.state.tokens = Tokens(config)
     app.state.administration = Administration(config)
-    app.state.rentals = Rentals(config)
+    session_factory = make_session_factory(config)
+    app.state.rentals = Rentals(config, session_factory)
     app.state.reports = Reports(config)
-    app.state.maintenance = Maintenance(config)
+    app.state.maintenance = Maintenance(config, session_factory)
     app.state.catalog = Catalog(config)
     app.state.vehicles = Vehicles(config)
     app.include_router(router)
