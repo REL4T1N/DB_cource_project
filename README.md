@@ -1,10 +1,6 @@
-# Каршеринг — этапы 01–04
+# Каршеринг — FastAPI и PostgreSQL
 
-Готовы модель, наполнение, импорт, аналитика и серверная логика аренды, оплаты
-и ТО. Участник №2 передаёт SQL 08–13, интеграционные тесты и замеры.
-[Инструкция участнику №3](docs/handoff_participant_3.md),
-[приёмка этапов 03–04](docs/verification.md), [производительность](docs/performance.md).
-FastAPI и Docker Compose остаются участнику №3.
+Старт и возврат аренды, повторную оплату, открытие и закрытие ТО выполняют Python-сервисы в одной транзакции PostgreSQL на команду. HTTP-маршруты, авторизация, CRUD и отчёты принадлежат блоку участника №3. Разбор прав, планов и результатов приёмки приведён в [отчёте о переключении](docs/p2_cutover.md).
 
 ## Какую базу открыть
 
@@ -18,25 +14,36 @@ FastAPI и Docker Compose остаются участнику №3.
 
 ## Запуск с чистой базы
 
-Понадобятся PostgreSQL 16, клиент psql, Python 3.10+ и pytest для тестов. Скрипты настройки используют стандартную библиотеку Python и psql; прикладной драйвер проекта — psycopg 3. Выполнять команды из корня репозитория (локально — kp_code). Пример PowerShell для уже запущенного PostgreSQL 16:
+Скопируйте `.env.example` в локальный `.env`. Задайте независимые значения `POSTGRES_PASSWORD`, `API_DB_PASSWORD` и `JWT_SECRET`. Из корня репозитория выполните:
 
-```powershell
-$env:PGHOST = 'localhost'
-$env:PGPORT = '5416'
-$env:PGUSER = 'postgres'
-$env:PGDATABASE = 'carsharing_demo_v2'
-# Только при первоначальной установке на пустой сервер
-createdb carsharing_demo_v2
-python scripts/migrate.py
-python scripts/generate_data.py --profile demo --seed 42
-# После всех миграций, под владельцем с правом CREATE ROLE
-psql -X -v ON_ERROR_STOP=1 --single-transaction -f sql/13_roles.sql
-python scripts/reports.py 1
-python scripts/reports.py 7 --from-ts 2025-01-01T00:00:00+03:00 --to-ts 2025-04-01T00:00:00+03:00
-python -m pytest -q tests
+```sh
+docker compose build api setup
+docker compose up -d db
+docker compose run --rm setup migrate
+docker compose up -d api
+curl --fail http://localhost:8000/health
 ```
 
-Для соединения настройте файл паролей libpq (Windows: %APPDATA%/postgresql/pgpass.conf) или переменные окружения текущего сеанса. Если psql отсутствует в PATH, переменная PSQL принимает полный путь к нему. Роль развёртывания должна иметь CREATE в целевой базе и схеме; для SQL 13 требуется CREATEROLE. Секреты и отдельный LOGIN API настраиваются по документу передачи. Автотесты создают отдельные схемы и работают только в них. Проверить версию сервера можно командой `psql -c "SHOW server_version"`.
+OpenAPI доступен в `/openapi.json`, Swagger UI в `/docs`. Для демонстрационного наполнения новой пустой схемы выполните `docker compose run --rm setup seed-demo` один раз. Для тестов предусмотрен отдельный стек:
+
+```sh
+docker compose -p carsharing-tests -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
+docker compose -p carsharing-tests -f docker-compose.test.yml down
+```
+
+### Обновление заполненной базы
+
+Для установки, созданной через `scripts.manage_db`, используйте те же volume, имя проекта Compose, схему, идентификаторы ролей и секреты. Остановите старый API, поскольку миграция отзывает у него право вызывать SQL-операции. Команды сохраняют данные:
+
+```sh
+docker compose stop api
+docker compose build api setup
+docker compose run --rm setup migrate
+docker compose up -d api
+curl --fail http://localhost:8000/health
+```
+
+При локальном запуске эквивалентная команда — `python -m scripts.manage_db migrate` с операторскими `PG*`, `DB_SCHEMA` и `API_DB_PASSWORD`. Схема принадлежит `carsharing_owner` (NOLOGIN). Для исторической схемы с другим владельцем требуется отдельно согласовать перенос владения объектами. Генератор запускается только при первоначальном наполнении.
 
 ### Порядок файлов
 
@@ -49,18 +56,19 @@ python -m pytest -q tests
 | sql/05_migration.sql | На существующих услугах сохраняет ID, название и цену, добавляет enabled=true. |
 | sql/06_analytics.sql | Девять пронумерованных запросов. scripts/reports.py запускает выбранный запрос. |
 | sql/07_views.sql | Два VIEW и одно MATERIALIZED VIEW с индексом по месяцу. |
-| sql/08_functions.sql | Расчёт, старт/возврат, повтор оплаты, открытие/закрытие ТО и имитатор. |
+| sql/08_functions.sql | Исторические реализации и таблица настройки имитатора. Вызов операций доступен владельцу для SQL-проверок. |
 | sql/09_triggers.sql | Монотонность текущего одометра и неизменяемость completed. |
 | sql/10_audit.sql | Журнал и отдельные AFTER-триггеры аренд и машин. |
 | sql/11_indexes.sql | Дополнительные индексы чтения (миграция). |
 | sql/12_performance.sql | Три параметризованных EXPLAIN (ANALYZE, BUFFERS), отдельно от миграций. |
-| sql/13_roles.sql | Роль API, ACL и SECURITY DEFINER; запускать после мигратора в транзакции. |
+| sql/13_roles.sql | Базовые привилегии. Полный порядок ACL применяет manage_db. |
+| sql/41_operation_views.sql, sql/42_operation_roles.sql | Проекции для блокировок, права триггера аудита и конечные права ORM. |
 | scripts/benchmark.py | Временная схема с load=100000, сравнение до/после и сохранение планов. |
 | docs/business_logic.md | Контракт серверной основы, контекст автора аудита и границы доверия. |
 | docs/model.md | Итоговая ER, ключи, связи, 3НФ и распределение ответственности. |
 | tests/ | Контрольные данные, проверки схемы, импорта, миграции и отчётов. |
 
-Мигратор применяет 01, 02, 05, 07, 08, 09, 10 и 11 одной транзакцией, ведёт schema_migrations и использует транзакционную advisory-блокировку. Для обновления ранее применённого 08 добавлены версии `08_functions.sql:start_rental_v1` и `08_functions.sql:finish_payment_maintenance_v1`: они устанавливают новые функции и служебную настройку имитатора, сохраняя историю. Повторный запуск пропускает применённые версии. Генератор наполняет только пустую мигрированную БД. Он не очищает существующие данные; повторный запуск с непустыми таблицами завершится отказом. Все демонстрационные аккаунты синтетические и используют фиктивные данные для анализа; генератор не выдаёт действующие пароли для входа.
+Мигратор выполняет SQL под транзакционной advisory-блокировкой и записывает применённые версии в `schema_migrations`. Исторические обновления 08 идут сразу после 08. Далее следуют 09–11, нечётные файлы 15–41. Затем `manage_db` одной транзакцией применяет 13, 14 и чётные ACL 16–42. Метка 42 входит в проверку готовности. Генератор наполняет только пустую мигрированную БД. Он не очищает существующие данные; повторный запуск с непустыми таблицами завершится отказом. Все демонстрационные аккаунты синтетические и используют фиктивные данные для анализа; генератор не выдаёт действующие пароли для входа.
 
 ### Демо и нагрузка
 
@@ -126,31 +134,9 @@ psql -c "SELECT license_plate_number, fuel_level, status FROM vehicles WHERE lic
 
 Контракт функций возврата, оплаты и ТО, коды ошибок и настройка отказа имитатора для участника 3: [docs/business_logic.md](docs/business_logic.md#возврат-повтор-оплаты-и-то-контракт-для-участника-3).
 
-### Основа переноса участника №2 на Python (этап 1/5)
+### Материалы этапов переноса
 
-Добавлены SQLAlchemy-отображения существующих таблиц (`app/orm.py`), отдельный
-транзакционный контекст (`app/transactions.py`) и чистый расчёт Decimal
-(`app/pricing.py`). HTTP пока использует прежние SQL-операции.
-[Контракт Session, карта ответственности и условия переключения](docs/p2_python_foundation.md).
-После установки `requirements-dev.txt` новые проверки запускаются командой
-`python -m pytest -q tests/test_python_foundation.py`; подключение владельца
-тестовой БД задаётся через PG*, как для остальных тестов. Используйте отдельную
-тестовую БД: проверки создают и удаляют собственные схемы.
-
-### Старт аренды на Python (этап 2/5)
-
-Альтернативный сервис — `app/rental_start.py`: `start_rental(session, ...)`
-для использования внутри `operation`, `run_start_rental(factory, ...)` для
-самостоятельной транзакции с ограниченными повторами конфликтов. HTTP продолжает
-использовать SQL. [Контракт и отличия](docs/business_logic.md#перенос-участника-2-на-python-этап-25).
-Сценарные проверки: `python -m pytest -q tests/test_python_rental_start.py`.
-
-### Возврат и оплата на Python (этап 3/5)
-
-Добавлены `app/rental_finish.py` и `app/payments.py`: атомарный возврат,
-повторная оплата долга и имитатор с существующей доверенной конфигурацией.
-Обёртки `run_finish_rental` и `run_retry_payment` возвращают результат после
-COMMIT и ограниченно повторяют известные конфликты в новых Session.
-[Контракт, блокировки и сценарии проверки](docs/p2_python_finish_payments.md).
-Сценарные и конкурентные проверки:
-`python -m pytest -q tests/test_python_finish_payments.py`.
+- [ORM и граница транзакции](docs/p2_python_foundation.md)
+- [Возврат и оплата](docs/p2_python_finish_payments.md)
+- [Открытие и закрытие ТО](docs/python-maintenance.md)
+- [Интеграция и приёмка этапа 5](docs/p2_cutover.md)
