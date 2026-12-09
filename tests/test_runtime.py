@@ -62,7 +62,7 @@ def test_unavailable_database_or_schema_is_sanitized_503(runtime, override, capl
     assert runtime.jwt_secret not in response.text + caplog.text
 
 
-@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '45_verification_audit.sql', '46_backend_roles.sql'])
+@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '45_verification_audit.sql', '47_client_blocking_orm.sql', '48_backend_roles.sql'])
 def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime, version):
     table = sql.Identifier(runtime.schema, "schema_migrations")
     with psycopg.connect(autocommit=True) as admin, TestClient(create_app(runtime)) as client:
@@ -91,9 +91,9 @@ def test_runtime_role_owns_nothing_and_cannot_escalate_or_write_audit(runtime):
             (runtime.schema,)).fetchone()[0]
         legacy = conn.execute("""SELECT count(*), bool_or(has_function_privilege(current_user,p.oid,'EXECUTE'))
             FROM pg_proc p WHERE pronamespace=%s::regnamespace
-              AND proname IN ('start_rental','finish_rental','retry_payment','open_maintenance','close_maintenance')""",
+              AND proname IN ('start_rental','finish_rental','retry_payment','open_maintenance','close_maintenance','set_client_block')""",
             (runtime.schema,)).fetchone()
-        assert legacy == (5, False)
+        assert legacy == (6, False)
         commands = [
             "INSERT INTO users(full_name,birth_date,phone,email,password_hash,role) "
             "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','admin')",

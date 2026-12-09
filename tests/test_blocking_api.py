@@ -198,7 +198,7 @@ def test_required_fields_extra_fields_query_and_bigint(workspace):
 def test_block_and_start_share_client_row_lock_in_both_orders(fleet, first):
     ws = fleet
     calls = {'block': lambda: block(ws, 2), 'start': lambda: start(ws)}
-    functions = {'block': 'set_client_block', 'start': 'lock_users'}
+    functions = {'block': 'users', 'start': 'lock_users'}
     second = 'start' if first == 'block' else 'block'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.users WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))
@@ -245,7 +245,7 @@ def test_waiting_operations_refresh_document_or_review_state(workspace, first):
     calls = {'block': lambda: block(ws, 1), 'approve': lambda: decide(ws, 1),
              'edit': lambda: ws.client.put('/me/driving-license', headers=ws.client_headers,
                                            json={**data, 'categories': ['C']})}
-    functions = {'block': 'set_client_block', 'approve': 'users', 'edit': 'users'}
+    functions = {'block': 'users', 'approve': 'users', 'edit': 'users'}
     second = 'approve' if first == 'block' else 'block'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.users WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))
@@ -269,7 +269,7 @@ def test_actor_role_is_checked_again_after_wait(workspace):
         blocker.execute(sql.SQL('SELECT id FROM {}.users WHERE id=%s FOR UPDATE').format(sql.Identifier(ws.settings.schema)), (ws.regular_id,))
         try:
             pending = pool.submit(block, ws, 0)
-            wait_for_lock(ws.settings, 'set_client_block')
+            wait_for_lock(ws.settings, 'users')
             blocker.execute(sql.SQL("UPDATE {}.users SET role='client',verification_status='pending' WHERE id=%s").format(sql.Identifier(ws.settings.schema)), (ws.admin_id,))
         finally:
             blocker.commit()
@@ -339,12 +339,9 @@ def test_repeat_migrations_safe_search_path_and_sql_validation(workspace):
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (ws.regular_id,))
         conn.execute('SET search_path=pg_temp,public')
         statement = sql.SQL('SELECT * FROM {}.set_client_block(%s,%s,%s,%s,%s)').format(sql.Identifier(ws.settings.schema))
-        with pytest.raises(psycopg.errors.RaiseException, match='FORBIDDEN'):
-            conn.execute(statement, (ws.regular_id, ws.regular_id, 2, True, 'Reason'))
-        for version, blocked, reason in ((None, True, 'Reason'), (-1, True, 'Reason'),
-                                        (2, None, 'Reason'), (2, True, ''), (2, False, 'Extra')):
-            with pytest.raises(psycopg.errors.RaiseException, match='INVALID_REVIEW'):
-                conn.execute(statement, (ws.admin_id, ws.regular_id, version, blocked, reason))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(statement, (ws.admin_id, ws.regular_id, 2, True, 'Reason'))
+
 
 
 def test_openapi_exposes_administrative_blocking_contract(workspace):

@@ -1,6 +1,6 @@
-"""ORM document review and the remaining legacy client blocking operation."""
-from app.database import call_function
+"""ORM document review and client access changes."""
 from app.accounts import next_action
+from app.client_blocking import set_client_block
 from app.transactions import run_operation
 from app import verifications
 
@@ -20,6 +20,6 @@ class Administration:
         return run_operation(self.session_factory, actor_id, 'decide_verification', verifications.decide, user_id, request)
 
     def set_block(self, actor_id, user_id, request, *, blocked):
-        profile = call_function(self.settings, 'set_client_block', (
-            actor_id, user_id, request.expected_version, blocked, request.reason if blocked else None))['profile']
+        profile = run_operation(self.session_factory, actor_id, 'set_client_block', set_client_block,
+            user_id, request.expected_version, blocked, request.reason if blocked else None)
         return {**profile, 'next_action': next_action(profile)}
