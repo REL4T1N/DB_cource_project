@@ -9,7 +9,8 @@ import psycopg
 from psycopg import sql
 
 from app.config import ConfigurationError, schema_name
-from scripts.migrate import ACL_FILE, ACL_VERSION, ACL_MARKER, database_state, MigrationStateError
+from scripts import migrate as migrations
+from scripts.migrate import database_state, MigrationStateError
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "carsharing_owner"
@@ -68,6 +69,7 @@ def prepare_database(schema, password):
             # Reject unsupported installations before any role, credential or ACL writes.
             if existing:
                 database_state(conn, schema)
+            migrations.expected_checksums()
             if existing and existing[0] != OWNER:
                 raise ConfigurationError("Existing application schema has a different owner")
             ensure_role(conn, OWNER)
@@ -98,17 +100,7 @@ def prepare_database(schema, password):
             conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
-            state = database_state(conn, schema)
-            if state not in {'schema_only', 'baseline'}:
-                raise ConfigurationError('Current ACL requires a completed schema')
-            # One current snapshot, reapplied atomically. Never replay legacy
-            # grants that revoke ORM rights or refer to retired functions.
-            conn.execute((ROOT / 'sql' / ACL_FILE).read_text(encoding='utf-8-sig'))
-            if state == 'schema_only':
-                conn.execute(sql.SQL('ALTER TABLE users ADD CONSTRAINT {} CHECK (id IS NOT NULL)')
-                             .format(sql.Identifier(ACL_MARKER)))
-            conn.execute('INSERT INTO schema_migrations(version,applied_at) VALUES (%s,clock_timestamp()) ON CONFLICT DO NOTHING',
-                         (ACL_VERSION,))
+            migrations.apply_acl(conn, schema)
 
 
 def seed_demo(schema):

@@ -41,7 +41,7 @@ def test_baseline_matches_independent_catalog(runtime):
     with psycopg.connect() as conn:
         actual = catalog(conn, runtime.schema)
     actual['constraints'] = [r for r in actual['constraints']
-                             if r[1] not in {runner.SCHEMA_MARKER, runner.ACL_MARKER}]
+                             if r[1] not in {runner.SCHEMA_MARKER, runner.ACL_MARKER, runner.HISTORY_MARKER}]
     for section in expected:
         assert actual[section] == expected[section], section
 
@@ -56,7 +56,8 @@ def test_real_setup_command_only_records_new_versions_and_repeats(empty_schema, 
         with psycopg.connect() as conn:
             conn.execute(sql.SQL('SET search_path={}').format(sql.Identifier(empty_schema.schema)))
             rows = conn.execute('SELECT version,applied_at FROM schema_migrations ORDER BY version').fetchall()
-            assert {r[0] for r in rows} == {runner.BASELINE_VERSION, runner.ACL_VERSION}
+            assert {r[0] for r in rows} == {runner.BASELINE_VERSION, runner.ACL_VERSION,
+                                           *(v for v, _ in runner.MIGRATIONS)}
             if attempt == 0:
                 original = rows
                 conn.execute('UPDATE payment_simulator_config SET decline=true')
@@ -71,6 +72,9 @@ def test_ddl_failure_rolls_back_whole_schema(empty_schema, tmp_path, monkeypatch
     shutil.copytree(runner.SQL / 'baseline', tmp_path / 'baseline')
     (tmp_path / 'baseline/04_views.sql').write_text('SELECT 1/0;')
     monkeypatch.setattr(runner, 'SQL', tmp_path)
+    shutil.copytree(Path(__file__).parents[1] / 'sql/migrations', tmp_path / 'migrations')
+    shutil.copytree(Path(__file__).parents[1] / 'sql/permissions', tmp_path / 'permissions')
+    monkeypatch.setattr(runner, 'BASELINE_DIGEST', runner.baseline_checksum())
     with pytest.raises(psycopg.errors.DivisionByZero):
         runner.migrate()
     with psycopg.connect() as conn:
@@ -81,6 +85,8 @@ def test_ddl_failure_rolls_back_whole_schema(empty_schema, tmp_path, monkeypatch
 def test_creation_never_executes_retired_ddl(empty_schema, tmp_path, monkeypatch):
     # No historical files exist in the source visible to the schema installer.
     shutil.copytree(runner.SQL / 'baseline', tmp_path / 'baseline')
+    shutil.copytree(runner.SQL / 'migrations', tmp_path / 'migrations')
+    shutil.copytree(runner.SQL / 'permissions', tmp_path / 'permissions')
     monkeypatch.setattr(runner, 'SQL', tmp_path)
     suffix = uuid4().hex
     name = 'watch_' + suffix
@@ -105,12 +111,14 @@ def test_creation_never_executes_retired_ddl(empty_schema, tmp_path, monkeypatch
 
 
 def test_acl_failure_is_not_ready_and_can_resume(empty_schema, tmp_path, monkeypatch):
-    import scripts.manage_db as manager
     runner.migrate()
     assert not is_ready(empty_schema)
     failed_acl = tmp_path / 'bad_acl.sql'
     failed_acl.write_text("GRANT SELECT(version) ON schema_migrations TO carsharing_api; SELECT 1/0;")
-    monkeypatch.setattr(manager, 'ACL_FILE', str(failed_acl))
+    original_acl = runner.ACL_FILE
+    original_releases = runner.ACL_RELEASES
+    monkeypatch.setattr(runner, 'ACL_FILE', str(failed_acl))
+    monkeypatch.setattr(runner, 'ACL_RELEASES', ((runner.ACL_VERSION, runner.file_checksum(str(failed_acl))),))
     monkeypatch.delenv('PGOPTIONS')
     with pytest.raises(psycopg.errors.DivisionByZero):
         prepare_database(empty_schema.schema, empty_schema.password)
@@ -119,7 +127,8 @@ def test_acl_failure_is_not_ready_and_can_resume(empty_schema, tmp_path, monkeyp
         assert runner.database_state(conn, empty_schema.schema) == 'schema_only'
         assert not conn.execute('SELECT has_column_privilege(%s,%s,%s,%s)',
             ('carsharing_api', empty_schema.schema + '.schema_migrations', 'version', 'SELECT')).fetchone()[0]
-    monkeypatch.setattr(manager, 'ACL_FILE', runner.ACL_FILE)
+    monkeypatch.setattr(runner, 'ACL_FILE', original_acl)
+    monkeypatch.setattr(runner, 'ACL_RELEASES', original_releases)
     prepare_database(empty_schema.schema, empty_schema.password)
     assert is_ready(empty_schema)
 

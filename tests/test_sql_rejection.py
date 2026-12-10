@@ -94,11 +94,13 @@ def test_setup_and_migrate_reject_history_without_writes(historical, runtime, mo
             conn.execute('DROP TABLE schema_migrations')
         before = snapshot(conn, historical.schema)
         # A refusal must happen before opening baseline, seed, or any other SQL file.
+        original_sql = runner.SQL
         monkeypatch.setattr(runner, 'SQL', tmp_path / 'absent-sql')
         for _ in range(2):
             with pytest.raises(runner.MigrationStateError):
                 runner.migrate()
             assert snapshot(conn, historical.schema) == before
+        monkeypatch.setattr(runner, 'SQL', original_sql)
         monkeypatch.delenv('PGOPTIONS')
         result = subprocess.run([sys.executable, '-m', 'scripts.manage_db', 'migrate'],
             env=dict(os.environ, DB_SCHEMA=historical.schema, API_DB_PASSWORD=runtime.password + '-rejected'),
@@ -120,7 +122,7 @@ def test_separate_clean_install_login_and_repeats_leave_old_schema_untouched(his
     for directory in ('scripts', 'app'):
         shutil.copytree(ROOT / directory, tmp_path / directory,
                         ignore=shutil.ignore_patterns('legacy_schema.py', '__pycache__'))
-    for directory in ('baseline', 'permissions'):
+    for directory in ('baseline', 'permissions', 'migrations'):
         shutil.copytree(ROOT / 'sql' / directory, tmp_path / 'sql' / directory)
     name = 'phase2_clean_' + uuid4().hex
     clean = replace(historical, schema=name)
