@@ -1,6 +1,6 @@
-"""Frozen 55/56 identifiers for transitional validation and historical consumers.
+"""Historical identifiers for benchmark and tests awaiting phases 4/5.
 
-No SQL from this manifest is replayed by the current installer.
+The installer and readiness must not import this module.
 """
 CUTOVER_VERSION = '55_retire_legacy_functions.sql'
 
@@ -35,21 +35,3 @@ FUNCTION_UPDATES = (
     ("08_functions.sql:start_rental_v1", "08_functions.sql"),
     ("08_functions.sql:finish_payment_maintenance_v1", "08_functions.sql"),
 )
-
-# Frozen final ACL identifier; no file is read during state validation.
-LEGACY_ACL_VERSION = '56_backend_roles.sql'
-
-
-
-LEGACY_REQUIRED = frozenset(MIGRATIONS) | {v for v, _ in FUNCTION_UPDATES} | {LEGACY_ACL_VERSION}
-LEGACY_OPTIONAL_ACL = frozenset((
-    '13_roles.sql', '14_runtime_roles.sql', '16_account_roles.sql',
-    '18_administration_roles.sql', '20_verification_roles.sql',
-    '22_rental_catalog_roles.sql', '24_revenue_report_roles.sql',
-    '26_maintenance_roles.sql', '28_current_debts_roles.sql',
-    '30_client_blocking_roles.sql', '32_brand_model_roles.sql',
-    '34_vehicle_roles.sql', '36_offer_roles.sql', '38_promocode_roles.sql',
-    '40_analytics_roles.sql', '42_operation_roles.sql',
-    '44_backend_roles.sql', '46_backend_roles.sql', '48_backend_roles.sql',
-    '50_backend_roles.sql', '52_backend_roles.sql', '54_backend_roles.sql',
-))

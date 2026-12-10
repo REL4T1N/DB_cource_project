@@ -5,11 +5,9 @@ import sys
 
 if __package__:
     from .db import SQL
-    from .legacy_schema import MIGRATIONS, FUNCTION_UPDATES, LEGACY_REQUIRED, LEGACY_OPTIONAL_ACL
     from .retired_functions import RETIRED_NAMES
 else:
     from db import SQL
-    from legacy_schema import MIGRATIONS, FUNCTION_UPDATES, LEGACY_REQUIRED, LEGACY_OPTIONAL_ACL
     from retired_functions import RETIRED_NAMES
 
 BASELINE_VERSION = 'baseline_v1'
@@ -57,12 +55,8 @@ def database_state(conn, schema):
         if versions - {BASELINE_VERSION, ACL_VERSION}:
             raise MigrationStateError('Unknown migration history; use the matching application version')
         return 'baseline' if ACL_VERSION in versions else 'schema_only'
-    # Phase 1 compatibility only; adoption/structural validation follows in phase 2.
-    if LEGACY_REQUIRED.issubset(versions) and 'orm_cutover_55' in markers:
-        if versions - LEGACY_REQUIRED - LEGACY_OPTIONAL_ACL:
-            raise MigrationStateError('Unknown migration history; use the matching application version')
-        return 'legacy'
-    raise MigrationStateError('Unsupported or incomplete migration history; expected empty schema or completed 55/56')
+    raise MigrationStateError('Historical or unsupported migration history; transition is not supported. '
+                              'Use a separate empty schema or a database originally created from baseline')
 
 
 def migrate():

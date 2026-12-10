@@ -14,7 +14,7 @@ from app.offers import ServiceRequest
 from app.promocode_operations import Promocodes
 from app.transactions import make_session_factory
 from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 from test_administration import deployment, workspace
 from test_promocodes_api import assign, create, data
 from test_rentals_api import db, fleet, start

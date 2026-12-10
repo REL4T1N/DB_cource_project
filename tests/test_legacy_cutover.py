@@ -1,7 +1,6 @@
 """Final schema, retained SQL and fail-closed migration history on PostgreSQL."""
 from pathlib import Path
 import re
-import shutil
 
 from fastapi.testclient import TestClient
 import psycopg
@@ -11,7 +10,7 @@ import pytest
 from app.database import call_function
 from app.main import create_app
 from scripts.manage_db import prepare_database, owner_environment
-from scripts.migrate import ACL_VERSION, FUNCTION_UPDATES, MIGRATIONS
+from scripts.migrate import ACL_VERSION, BASELINE_VERSION
 from scripts.retired_functions import RETIRED_NAMES, RETIRED_SIGNATURES
 from test_runtime import runtime
 
@@ -35,8 +34,8 @@ def test_final_function_inventory_and_retained_sql(runtime):
             call_function(runtime, name, ())
 
 
-@pytest.mark.parametrize('version', list(MIGRATIONS) + [v for v, _ in FUNCTION_UPDATES])
-def test_missing_post_cutover_ledger_entry_never_replays_history(runtime, version, monkeypatch):
+@pytest.mark.parametrize('version', [BASELINE_VERSION, ACL_VERSION])
+def test_missing_baseline_ledger_entry_never_replays_history(runtime, version, monkeypatch):
     from scripts.migrate import migrate
     table = sql.Identifier(runtime.schema, 'schema_migrations')
     with psycopg.connect(autocommit=True) as conn:
@@ -47,7 +46,7 @@ def test_missing_post_cutover_ledger_entry_never_replays_history(runtime, versio
                 assert client.get('/health').status_code == 503
             monkeypatch.setenv('PGOPTIONS', owner_environment(runtime.schema)['PGOPTIONS'])
             for _ in range(2):
-                with pytest.raises(RuntimeError, match='Incomplete post-cutover migration history'):
+                with pytest.raises(RuntimeError, match='Incomplete baseline migration history'):
                     migrate()
             assert conn.execute('SELECT count(*) FROM pg_proc WHERE pronamespace=%s::regnamespace '
                                 'AND proname=ANY(%s)', (runtime.schema, list(RETIRED_NAMES))).fetchone() == (0,)
@@ -56,7 +55,7 @@ def test_missing_post_cutover_ledger_entry_never_replays_history(runtime, versio
                          (version, saved))
 
 
-@pytest.mark.parametrize('damage', ['empty', 'missing', 'cutover_versions'])
+@pytest.mark.parametrize('damage', ['empty', 'missing', 'acl_version'])
 def test_destroyed_ledger_does_not_restore_retired_functions(runtime, damage, monkeypatch):
     from scripts.migrate import migrate
     table = sql.Identifier(runtime.schema, 'schema_migrations')
@@ -69,8 +68,7 @@ def test_destroyed_ledger_does_not_restore_retired_functions(runtime, damage, mo
             elif damage == 'empty':
                 conn.execute(sql.SQL('DELETE FROM {}').format(table))
             else:
-                conn.execute(sql.SQL('DELETE FROM {} WHERE version=ANY(%s)').format(table),
-                             (['55_retire_legacy_functions.sql', ACL_VERSION],))
+                conn.execute(sql.SQL('DELETE FROM {} WHERE version=%s').format(table), (ACL_VERSION,))
             monkeypatch.setenv('PGOPTIONS', owner_environment(runtime.schema)['PGOPTIONS'])
             with pytest.raises(RuntimeError, match='migration history'):
                 migrate()
@@ -98,22 +96,16 @@ def test_readiness_rejects_recreated_legacy_function(runtime):
         assert client.get('/health').status_code == 200
 
 
-def test_post_cutover_guard_allows_new_migrations(runtime, monkeypatch, tmp_path):
+def test_unknown_version_cannot_enable_old_history_fallback(runtime, monkeypatch):
     import scripts.migrate as runner
-    sql_dir = tmp_path / 'sql'
-    shutil.copytree(ROOT / 'sql', sql_dir)
-    (sql_dir / '57_future.sql').write_text('CREATE TABLE after_cutover(id integer);', encoding='utf-8')
-    monkeypatch.setattr(runner, 'SQL', sql_dir)
-    monkeypatch.setattr(runner, 'MIGRATIONS', (*runner.MIGRATIONS, '57_future.sql'))
     monkeypatch.setenv('PGOPTIONS', owner_environment(runtime.schema)['PGOPTIONS'])
-    try:
-        runner.migrate()
-        runner.migrate()
-        with psycopg.connect(**runtime.connection_kwargs()) as conn:
-            assert conn.execute('SELECT to_regclass(%s)',
-                                (runtime.schema + '.after_cutover',)).fetchone()[0] is not None
-    finally:
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL('DROP TABLE IF EXISTS {}.after_cutover').format(sql.Identifier(runtime.schema)))
-            conn.execute(sql.SQL("DELETE FROM {}.schema_migrations WHERE version='57_future.sql'")
-                         .format(sql.Identifier(runtime.schema)))
+    with psycopg.connect(autocommit=True) as conn:
+        conn.execute("INSERT INTO schema_migrations(version) VALUES ('57_future.sql')")
+        try:
+            for _ in range(2):
+                with pytest.raises(runner.MigrationStateError, match='Unknown migration history'):
+                    runner.migrate()
+            with TestClient(create_app(runtime)) as client:
+                assert client.get('/health').status_code == 503
+        finally:
+            conn.execute("DELETE FROM schema_migrations WHERE version='57_future.sql'")

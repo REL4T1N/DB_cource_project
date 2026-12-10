@@ -21,7 +21,8 @@ from app.security import hash_password, verify_password
 from app.transactions import anonymous_operation, make_session_factory, operation
 from scripts.create_admin import provision_admin
 from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import ACL_VERSION, FUNCTION_UPDATES, MIGRATIONS
+from scripts.migrate import ACL_VERSION
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 from test_administration import account_data, operator
 from test_auth import auth, auth_settings, login, payload, register
 

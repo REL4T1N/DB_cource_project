@@ -63,13 +63,16 @@ def prepare_database(schema, password):
         conn.execute("SELECT pg_advisory_lock(7812510600)")
         with conn.transaction():
             conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
+            existing = conn.execute("""SELECT r.rolname FROM pg_namespace n
+                JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=%s""", (schema,)).fetchone()
+            # Reject unsupported installations before any role, credential or ACL writes.
+            if existing:
+                database_state(conn, schema)
+            if existing and existing[0] != OWNER:
+                raise ConfigurationError("Existing application schema has a different owner")
             ensure_role(conn, OWNER)
             ensure_role(conn, API)
             ensure_role(conn, BACKEND, login=True)
-            existing = conn.execute("""SELECT r.rolname FROM pg_namespace n
-                JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=%s""", (schema,)).fetchone()
-            if existing and existing[0] != OWNER:
-                raise ConfigurationError("Existing application schema has a different owner")
             conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(
                 sql.Identifier(schema), sql.Identifier(OWNER)))
             owned = conn.execute("""SELECT EXISTS(
@@ -81,10 +84,6 @@ def prepare_database(schema, password):
                 (schema, BACKEND, schema, BACKEND)).fetchone()[0]
             if owned:
                 raise ConfigurationError("Backend must not own application objects")
-            operator_role = conn.execute('SELECT current_user').fetchone()[0]
-            conn.execute(sql.SQL('SET LOCAL ROLE {}').format(sql.Identifier(OWNER)))
-            database_state(conn, schema)
-            conn.execute(sql.SQL('SET LOCAL ROLE {}').format(sql.Identifier(operator_role)))
             conn.execute(sql.SQL("ALTER ROLE {} INHERIT PASSWORD {}").format(
                 sql.Identifier(BACKEND), sql.Literal(password)))
             conn.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(API), sql.Identifier(BACKEND)))
@@ -100,17 +99,16 @@ def prepare_database(schema, password):
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
             state = database_state(conn, schema)
-            if state not in {'schema_only', 'baseline', 'legacy'}:
+            if state not in {'schema_only', 'baseline'}:
                 raise ConfigurationError('Current ACL requires a completed schema')
             # One current snapshot, reapplied atomically. Never replay legacy
             # grants that revoke ORM rights or refer to retired functions.
             conn.execute((ROOT / 'sql' / ACL_FILE).read_text(encoding='utf-8-sig'))
-            if state != 'legacy':
-                if state == 'schema_only':
-                    conn.execute(sql.SQL('ALTER TABLE users ADD CONSTRAINT {} CHECK (id IS NOT NULL)')
-                                 .format(sql.Identifier(ACL_MARKER)))
-                conn.execute('INSERT INTO schema_migrations(version,applied_at) VALUES (%s,clock_timestamp()) ON CONFLICT DO NOTHING',
-                             (ACL_VERSION,))
+            if state == 'schema_only':
+                conn.execute(sql.SQL('ALTER TABLE users ADD CONSTRAINT {} CHECK (id IS NOT NULL)')
+                             .format(sql.Identifier(ACL_MARKER)))
+            conn.execute('INSERT INTO schema_migrations(version,applied_at) VALUES (%s,clock_timestamp()) ON CONFLICT DO NOTHING',
+                         (ACL_VERSION,))
 
 
 def seed_demo(schema):

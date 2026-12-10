@@ -17,7 +17,7 @@ from scripts.migrate import database_state, MigrationStateError
 def is_ready(settings):
     try:
         with psycopg.connect(**settings.connection_kwargs(), autocommit=True) as conn:
-            return database_state(conn, settings.schema) in {'baseline', 'legacy'}
+            return database_state(conn, settings.schema) == 'baseline'
     except (psycopg.Error, MigrationStateError):
         # A readiness response must not expose SQL, credentials or connection details.
         return False

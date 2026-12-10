@@ -4,7 +4,8 @@ from uuid import uuid4
 import pytest
 from db import SQL, run
 from conftest import ROOT
-from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
+from migrate import migrate
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 
 
 @pytest.mark.parametrize('change', ['kilometrage=59', 'kilometrage=-1'])

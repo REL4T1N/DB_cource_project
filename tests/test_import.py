@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from db import run
 from import_vehicles import import_csv, checked_batch, CSVImportError, HEADER
-from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
+from migrate import migrate
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 from app.orm import Vehicle, Maintenance
 from scripts.orm_db import operator_session
 from test_administration import deployment, workspace

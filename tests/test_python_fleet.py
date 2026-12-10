@@ -17,7 +17,7 @@ from test_vehicles_api import garage, create_vehicle, patch, vehicle_data
 from test_rentals_api import db
 from test_finish_api import state
 from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 
 
 @pytest.mark.parametrize('command', ['create', 'patch', 'delete'])

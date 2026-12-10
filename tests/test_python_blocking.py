@@ -16,7 +16,7 @@ from test_administration import deployment, workspace
 from test_blocking_api import block, unblock, profile, state
 from test_verifications import user_audit
 from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 
 
 @pytest.mark.parametrize('blocked', [True, False])

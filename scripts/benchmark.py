@@ -15,7 +15,7 @@ from sqlalchemy.engine import Engine
 
 from scripts.db import SQL, run
 from scripts.generate_data import generate
-from scripts.migrate import MIGRATIONS
+from scripts.legacy_schema import MIGRATIONS
 
 
 def benchmark(output):

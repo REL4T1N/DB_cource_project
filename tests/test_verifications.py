@@ -17,7 +17,7 @@ from app.main import create_app
 from app.schemas import RegisterRequest
 from scripts.create_admin import provision_admin
 from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 # Reuse the real deployment and authenticated API fixtures from TB03.
 from test_administration import account_data, deployment, login_headers, operator, workspace
 

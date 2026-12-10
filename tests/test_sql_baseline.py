@@ -15,7 +15,6 @@ import pytest
 
 from app.database import is_ready
 from app.main import create_app
-from app.security import Tokens
 from scripts.manage_db import OWNER, owner_environment, prepare_database
 import scripts.migrate as runner
 from schema_catalog import catalog
@@ -197,32 +196,26 @@ def test_setup_explains_unsupported_state_without_server_details(empty_schema, r
     assert is_ready(runtime)  # Rejection must not rotate the shared LOGIN password.
 
 
-def test_portable_legacy_snapshot_without_historical_sql(runtime, monkeypatch):
+def test_portable_reference_matches_independent_catalog(runtime):
     name = 'reference_test_' + uuid4().hex
     snapshot = (REFERENCE / 'populated.sql').read_text().replace('sql_reference_55', name)
     with psycopg.connect(autocommit=True) as conn:
         try:
             conn.execute(snapshot)
-            monkeypatch.setenv('PGOPTIONS', owner_environment(name)['PGOPTIONS'])
-            old_settings = replace(runtime, schema=name)
-            assert is_ready(old_settings)
-            before = conn.execute(sql.SQL('SELECT version,applied_at FROM {}.schema_migrations ORDER BY version')
-                                  .format(sql.Identifier(name))).fetchall()
-            runner.migrate()
-            monkeypatch.delenv('PGOPTIONS')
-            prepare_database(name, runtime.password)
-            assert is_ready(old_settings)
-            assert conn.execute(sql.SQL('SELECT version,applied_at FROM {}.schema_migrations ORDER BY version')
-                                .format(sql.Identifier(name))).fetchall() == before
+            actual = catalog(conn, name)
+            expected = json.loads((REFERENCE / 'catalog.json').read_text())
+            # The populated snapshot intentionally enabled payment declines.
+            actual['settings'] = expected['settings']
+            # pg_dump omits explicit owner-only ACL when it equals the default.
+            for fingerprint in (actual, expected):
+                relations = {r[0]: r[1:3] for r in fingerprint['relations']}
+                for entry in fingerprint['table_acl']:
+                    if entry[1] is None and entry[0] in relations:
+                        kind, owner = relations[entry[0]]
+                        entry[1] = conn.execute('SELECT acldefault(%s::"char",%s::regrole)::text',
+                            ('s' if kind == 'S' else 'r', owner)).fetchone()[0]
+            assert actual == expected
             assert conn.execute(sql.SQL('SELECT decline FROM {}.payment_simulator_config')
                                 .format(sql.Identifier(name))).fetchone() == (True,)
-            with TestClient(create_app(old_settings)) as client:
-                for command in json.loads((REFERENCE / 'commands.json').read_text()):
-                    headers = {'Authorization': 'Bearer ' + Tokens(old_settings).issue(command['actor_id']),
-                               'Idempotency-Key': command['key']}
-                    kwargs = {'json': command['payload']} if command['payload'] is not None else {}
-                    response = client.post(command['path'], headers=headers, **kwargs)
-                    assert response.status_code == command['status'], response.text
-                    assert response.json() == command['result']
         finally:
             conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(name)))

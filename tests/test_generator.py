@@ -22,7 +22,7 @@ from scripts.benchmark import benchmark
 from scripts.db import SQL, run
 from scripts.fixture_simulation import GENERATOR_VERSION, key
 from scripts.generate_data import EMPTY_MODELS, generate
-from scripts.migrate import MIGRATIONS
+from scripts.legacy_schema import MIGRATIONS
 from reports import report_sql
 
 

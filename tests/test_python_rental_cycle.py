@@ -21,7 +21,7 @@ from app.rentals import Rentals
 from app.maintenance_operations import run_open_maintenance, run_close_maintenance
 from app.transactions import make_session_factory
 from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
+from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 from test_administration import deployment, workspace
 from test_finish_api import finish, revenue, state
 from test_maintenance_api import card, close_job, open_job
