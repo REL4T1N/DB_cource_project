@@ -485,9 +485,9 @@ def test_sql_permissions_checks_and_repeat_setup(workspace):
         conn.execute("CREATE TEMP TABLE users(id bigint,role text)")
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (ws.regular_id,))
         conn.execute("SET search_path=pg_temp,public")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.UndefinedFunction):
             conn.execute(sql.SQL("SELECT * FROM {}.get_verification_card(%s,%s)").format(schema), (ws.regular_id, ws.regular_id))
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.UndefinedFunction):
             conn.execute(sql.SQL("SELECT * FROM {}.decide_verification(%s,%s,'approve',1,NULL)").format(schema), (ws.regular_id, ws.regular_id))
     before = state(ws)
     prepare_database(ws.settings.schema, ws.settings.password)
@@ -506,6 +506,8 @@ def test_upgrade_from_tb03_preserves_users_rentals_audit_and_enables_documents(d
                     schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
                 conn.execute("CREATE TABLE schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp)")
                 for filename in MIGRATIONS:
+                    if filename == "55_retire_legacy_functions.sql":
+                        break
                     if filename == "19_verifications.sql":
                         continue
                     conn.execute((ROOT / "sql" / filename).read_text(encoding="utf-8"))

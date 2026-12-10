@@ -112,19 +112,12 @@ def test_service_preserves_postgresql_space_and_unicode_normalization(auth_setti
         factory.kw['bind'].dispose()
 
 
-def test_operator_uses_orm_even_when_legacy_provision_function_cannot_run(auth_settings):
-    schema = sql.Identifier(auth_settings.schema)
-    with psycopg.connect(autocommit=True) as conn:
-        # Rename rather than drop: SQL dependencies and history remain intact.
-        conn.execute(sql.SQL('ALTER FUNCTION {}.provision_admin(text,date,text,text,text) '
-                             'RENAME TO retired_provision_admin').format(schema))
-        try:
-            data = account_data()
-            result = provision_admin(auth_settings, RegisterRequest.model_validate(data), *operator())
-            assert result['created']
-        finally:
-            conn.execute(sql.SQL('ALTER FUNCTION {}.retired_provision_admin(text,date,text,text,text) '
-                                 'RENAME TO provision_admin').format(schema))
+def test_operator_uses_orm_with_no_legacy_provision_function(auth_settings):
+    with psycopg.connect(**auth_settings.connection_kwargs()) as conn:
+        assert conn.execute('SELECT to_regprocedure(%s)',
+            (auth_settings.schema + '.provision_admin(text,date,text,text,text)',)).fetchone()[0] is None
+    result = provision_admin(auth_settings, RegisterRequest.model_validate(account_data()), *operator())
+    assert result['created']
 
 
 @pytest.mark.parametrize('shared', ['email', 'phone'])
@@ -185,6 +178,8 @@ def test_upgrade_populated_v42_and_two_repeats_preserve_data_and_final_acl(auth_
                 conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
                              'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
                 for filename in MIGRATIONS:
+                    if filename == "55_retire_legacy_functions.sql":
+                        break
                     if filename == '43_orm_accounts.sql':
                         continue
                     conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
@@ -199,15 +194,15 @@ def test_upgrade_populated_v42_and_two_repeats_preserve_data_and_final_acl(auth_
                 UNION ALL SELECT 'rentals',jsonb_agg(to_jsonb(r) ORDER BY id) FROM {}.rentals r
                 UNION ALL SELECT 'audit',jsonb_agg(to_jsonb(a) ORDER BY id) FROM {}.audit_log a
                 UNION ALL SELECT 'migrations',jsonb_agg(to_jsonb(m) ORDER BY version)
-                    FROM {}.schema_migrations m WHERE version NOT IN ('43_orm_accounts.sql',%s)
+                    FROM {}.schema_migrations m WHERE version NOT IN ('43_orm_accounts.sql','55_retire_legacy_functions.sql',%s)
             ) snapshots""").format(schema, schema, schema, schema)
             before = conn.execute(snapshot, (ACL_VERSION,)).fetchone()[0]
             for _ in range(3):  # Initial upgrade, followed by two preparations.
                 prepare_database(name, settings.password)
                 assert conn.execute(snapshot, (ACL_VERSION,)).fetchone()[0] == before
                 with psycopg.connect(**settings.connection_kwargs()) as backend:
-                    assert not backend.execute('SELECT has_function_privilege(current_user,%s,\'EXECUTE\')',
-                        (name + '.register_client(text,date,text,text,text)',)).fetchone()[0]
+                    assert backend.execute('SELECT to_regprocedure(%s)',
+                        (name + '.register_client(text,date,text,text,text)',)).fetchone()[0] is None
                     assert backend.execute('SELECT has_column_privilege(current_user,%s,\'email\',\'INSERT\')',
                                            (name + '.users',)).fetchone()[0]
                     assert not backend.execute('SELECT has_column_privilege(current_user,%s,\'role\',\'INSERT\')',

@@ -125,7 +125,7 @@ def test_preparation_start_and_replay_work_without_legacy_execution(fleet):
             FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname IN
             ('offer_operation','list_offers','save_promocode','promocode_card','assign_promocode',
              'list_promocodes','available_vehicle_tariffs')""", (ws.settings.schema,)).fetchone()
-        assert rights == (7, False)
+        assert rights == (0, None)
     engine = ws.client.app.state.offers.session_factory.kw['bind']
     statements = []
     def record(conn, cursor, statement, params, context, many):
@@ -166,6 +166,8 @@ def test_upgrade_from_acl50_preserves_offers_assignments_and_history(deployment)
                 conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
                              'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
                 for filename in MIGRATIONS:
+                    if filename == "55_retire_legacy_functions.sql":
+                        break
                     if filename == '51_offers_orm.sql':
                         break
                     conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
@@ -201,8 +203,7 @@ def test_upgrade_from_acl50_preserves_offers_assignments_and_history(deployment)
             assert created['price'] == 0
             assert promos.card(actor, promo['id'])['percent'] == 100
             with psycopg.connect(**settings.connection_kwargs()) as backend:
-                assert not backend.execute('SELECT has_function_privilege(current_user,%s,\'EXECUTE\')',
-                    (name + '.assign_promocode(bigint,bigint,bigint)',)).fetchone()[0]
+                assert backend.execute('SELECT to_regprocedure(%s)', (name + '.assign_promocode(bigint,bigint,bigint)',)).fetchone()[0] is None
     finally:
         factory.kw['bind'].dispose()
         with psycopg.connect(autocommit=True) as conn:

@@ -11,6 +11,7 @@ from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from app.errors import ApiError
 from app.orm import Rental, User, Vehicle
+from app.maintenance_operations import run_close_maintenance
 from app.payments import retry_payment, run_retry_payment
 from app.rental_finish import finish_rental, run_finish_rental
 from app.transactions import operation
@@ -47,7 +48,7 @@ def rejected(code, action, field='rental_id', status=409):
 
 @pytest.mark.parametrize('fuel', [14, 15])
 @pytest.mark.parametrize('mode,expected', [('km', '190.00'), ('minute', '118.00')])
-def test_composite_return_snapshots_sql_parity_audit_and_replay(rental_database, fuel, mode, expected):
+def test_composite_return_snapshots_audit_and_replay(rental_database, fuel, mode, expected):
     factory, settings = rental_database
     trip = start(factory, settings, mode=mode)
     execute(settings, "UPDATE rentals SET start_time=clock_timestamp()-interval '61 seconds' WHERE id=%s", (trip,))
@@ -58,14 +59,7 @@ def test_composite_return_snapshots_sql_parity_audit_and_replay(rental_database,
         UPDATE promocodes SET percent=100,enabled=false;""")
     key = uuid4()
     before = snapshot(settings)
-    with operation(factory, 2) as session:
-        savepoint = session.begin_nested()
-        oracle = dict(session.execute(text('SELECT * FROM finish_rental(2,:trip,70,CAST(:fuel AS smallint),:key)'),
-                                      dict(trip=trip, fuel=fuel, key=key)).mappings().one())
-        savepoint.rollback()
     result = finish(factory, trip, key, end_fuel=fuel)
-    for field in result.keys() - {'end_time', 'payment_id', 'maintenance_id'}:
-        assert result[field] == oracle[field], field
     assert result['price'] == Decimal(expected)  # Discount base, then add 80 + 20.
     assert result['distance_km'] == 10 and result['debt'] == 0
     assert result['payment_status'] == 'succeeded'
@@ -107,22 +101,13 @@ def test_failed_debt_repayment_and_original_receipts_after_refuel_and_next_trip(
     assert failed['status'] == 'failed' and failed['amount'] == failed['debt'] == 190
     rejected('OUTSTANDING_DEBT', lambda: call(factory, uuid4(), service_ids=[], promo_code=None), 'actor_id')
     execute(settings, 'UPDATE payment_simulator_config SET decline=false')
-    # Compare retry with SQL on the same initial state, then roll back its writes.
-    with operation(factory, 2) as session:
-        savepoint = session.begin_nested()
-        oracle = dict(session.execute(text('SELECT * FROM retry_payment(2,:trip,:key)'),
-                                      dict(trip=trip, key=paid_key)).mappings().one())
-        savepoint.rollback()
     paid = pay(factory, trip, paid_key)
-    assert {k: v for k, v in paid.items() if k not in ('payment_id', 'attempted_at')} == {
-        k: v for k, v in oracle.items() if k not in ('payment_id', 'attempted_at')}
     assert paid['status'] == 'succeeded' and paid['amount'] == 190 and paid['debt'] == 0
     rejected('ALREADY_PAID', lambda: pay(factory, trip))
-    # Refuel and close maintenance with the existing SQL contract (stage 4 later).
+    # Refuel and close maintenance through Python.
     execute(settings, """INSERT INTO users(full_name,phone,email,birth_date,password_hash,role,verification_status)
         VALUES('Operator','+73333333333','operator@test.local','1990-01-01','disabled','admin',NULL)""")
-    execute(settings, 'SELECT * FROM close_maintenance(3,%s,70,80::smallint,%s)',
-            (original['maintenance_id'], uuid4()))
+    run_close_maintenance(factory, 3, original['maintenance_id'], 70, 80, uuid4())
     next_trip = start(factory, settings, options=False)
     active_state = snapshot(settings)
     assert finish(factory, trip, finish_key, end_fuel=14) == original

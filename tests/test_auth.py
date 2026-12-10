@@ -357,12 +357,12 @@ def test_orm_accounts_are_qualified_and_legacy_execute_is_revoked(client, auth_s
     data, user_id = register(client)
     schema = sql.Identifier(auth_settings.schema)
     with psycopg.connect(**auth_settings.connection_kwargs(), autocommit=True) as backend:
-        for command in ["UPDATE {}.users SET role='admin'",
-                        "SELECT * FROM {}.register_client(NULL,NULL,NULL,NULL,NULL)",
-                        "SELECT * FROM {}.find_account_credentials('fake@example.test')",
-                        "SELECT * FROM {}.get_user_profile(1)"]:
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                backend.execute(sql.SQL(command).format(schema))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            backend.execute(sql.SQL("UPDATE {}.users SET role='admin'").format(schema))
+        for signature in ('register_client(text,date,text,text,text)',
+                          'find_account_credentials(text)', 'get_user_profile(bigint)'):
+            assert backend.execute('SELECT to_regprocedure(%s)',
+                (auth_settings.schema + '.' + signature,)).fetchone()[0] is None
     factory = make_session_factory(auth_settings)
     try:
         with factory.kw['bind'].begin() as connection:
@@ -390,6 +390,8 @@ def test_upgrade_tb01_and_repeat_acl_preserve_history_and_accounts(auth_settings
                     schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
                 admin.execute("CREATE TABLE schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp)")
                 for filename in MIGRATIONS:
+                    if filename == "55_retire_legacy_functions.sql":
+                        break
                     if filename in {"15_accounts.sql", "43_orm_accounts.sql"}:
                         continue
                     admin.execute((ROOT / "sql" / filename).read_text(encoding="utf-8"))

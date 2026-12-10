@@ -147,10 +147,12 @@ def test_repeat_after_maintenance_and_later_payment_keeps_original_outcome(fleet
     db(ws, 'UPDATE payment_simulator_config SET decline=true')
     key = uuid4()
     receipt = finish(ws, trip['rental_id'], key=key, end_fuel=14).json()
-    db(ws, 'SELECT * FROM close_maintenance(%s,%s,110,15::smallint,%s)',
-       (ws.admin_id, receipt['maintenance_id'], uuid4()))
+    assert ws.client.post(f"/maintenance/{receipt['maintenance_id']}/close",
+        headers={**ws.headers, 'Idempotency-Key': str(uuid4())},
+        json={'end_km': 110, 'end_fuel': 15}).status_code == 200
     db(ws, 'UPDATE payment_simulator_config SET decline=false')
-    db(ws, 'SELECT * FROM retry_payment(%s,%s,%s)', (ws.regular_id, trip['rental_id'], uuid4()))
+    assert ws.client.post(f"/rentals/{trip['rental_id']}/payments",
+        headers={**ws.client_headers, 'Idempotency-Key': str(uuid4())}).status_code == 201
     before = state(ws)
     assert finish(ws, trip['rental_id'], key=key, end_fuel=14).json() == receipt
     assert state(ws) == before

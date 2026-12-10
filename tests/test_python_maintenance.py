@@ -149,18 +149,13 @@ def test_waiting_connection_refreshes_state_and_key(rental_database, kind, same_
     assert all(r['actor_id'] == 1 for r in after['audit_log'][len(before['audit_log']):])
 
 
-def test_manual_lifecycle_sql_contract_and_audit(rental_database):
+def test_manual_lifecycle_contract_and_audit(rental_database):
     factory, settings = rental_database
     key = uuid4()
-    with operation(factory, 1) as session:
-        savepoint = session.begin_nested()
-        oracle = dict(session.execute(text('SELECT * FROM open_maintenance(1,1,:reason,:key)'),
-                                      dict(reason=' inspection ', key=key)).mappings().one())
-        savepoint.rollback()
     before = snapshot(settings)
     result = opened(factory, key)
-    assert {k: v for k, v in result.items() if k not in {'maintenance_id', 'opened_at'}} == {
-        k: v for k, v in oracle.items() if k not in {'maintenance_id', 'opened_at'}}
+    assert result['selected_vehicle_id'] == 1 and result['vehicle_status'] == 'maintenance'
+    assert result['origin'] == 'manual' and result['saved_reason'] == 'inspection'
     saved = snapshot(settings)
     job = saved['maintenance'][0]
     assert (job['origin'], job['reason'], job['opened_by'], job['source_rental_id']) == (
@@ -171,14 +166,10 @@ def test_manual_lifecycle_sql_contract_and_audit(rental_database):
     assert error.value.code == 'INVALID_ODOMETER'
     assert snapshot(settings) == saved
     ck = uuid4()
-    with operation(factory, 1) as session:
-        savepoint = session.begin_nested()
-        oracle = dict(session.execute(text('SELECT * FROM close_maintenance(1,:job,80,15::smallint,:key)'),
-                                      dict(job=job['id'], key=ck)).mappings().one())
-        savepoint.rollback()
     receipt = closed(factory, job['id'], ck)
-    assert {k: v for k, v in receipt.items() if k != 'closed_at'} == {
-        k: v for k, v in oracle.items() if k != 'closed_at'}
+    assert receipt['closed_maintenance_id'] == job['id']
+    assert receipt['vehicle_id'] == 1 and receipt['vehicle_status'] == 'available'
+    assert receipt['close_km'] == 80 and receipt['close_fuel'] == 15
     after = snapshot(settings)
     car = after['vehicles'][0]
     assert (car['status'], car['kilometrage'], car['fuel_level']) == ('available', 80, 15)

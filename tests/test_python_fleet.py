@@ -86,6 +86,8 @@ def test_upgrade_populated_acl48_preserves_fleet_history_and_supports_orm(deploy
                 conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
                              'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
                 for filename in MIGRATIONS:
+                    if filename == "55_retire_legacy_functions.sql":
+                        break
                     if filename == '49_fleet_orm.sql':
                         continue
                     conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
@@ -114,9 +116,7 @@ def test_upgrade_populated_acl48_preserves_fleet_history_and_supports_orm(deploy
                 prepare_database(name, settings.password)
                 assert snapshot() == before
                 with psycopg.connect(**settings.connection_kwargs()) as backend:
-                    assert not backend.execute("SELECT has_function_privilege(current_user,%s,'EXECUTE')",
-                        (name + '.create_vehicle(bigint,bigint,text,text,integer,text,integer,integer,timestamptz)',)
-                        ).fetchone()[0]
+                    assert backend.execute('SELECT to_regprocedure(%s)', (name + '.create_vehicle(bigint,bigint,text,text,integer,text,integer,integer,timestamptz)',)).fetchone()[0] is None
             catalog, vehicles = Catalog(settings, factory), Vehicles(settings, factory)
             brand = catalog.save_brand(actor, BrandRequest(name='After upgrade'))
             model = catalog.save_model(actor, ModelRequest(brand_id=brand['id'], name='New model', category='B'))

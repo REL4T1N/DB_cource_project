@@ -91,11 +91,11 @@ def test_repeat_acl_and_safe_sql(workspace):
             with pytest.raises(psycopg.errors.InsufficientPrivilege): conn.execute(statement)
         names=['save_promocode','promocode_card','assign_promocode','list_promocodes']
         rows=conn.execute("SELECT has_function_privilege('public',p.oid,'EXECUTE'),has_function_privilege(current_user,p.oid,'EXECUTE') FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname=ANY(%s)",(ws.settings.schema,names)).fetchall()
-        assert len(rows)==4 and all(not public and not backend for public,backend in rows)
+        assert rows == []
         conn.execute('CREATE TEMP TABLE users(id bigint,role text)')
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')",(ws.regular_id,))
         conn.execute('SET search_path=pg_temp,public')
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.UndefinedFunction):
             conn.execute(sql.SQL('SELECT * FROM {}.assign_promocode(%s,%s,%s)').format(sql.Identifier(ws.settings.schema)),(ws.regular_id,ws.regular_id,promo['id']))
 
 @pytest.mark.parametrize('sqlstate,failures,status',[('40001',1,201),('40P01',2,201),('40001',3,503),('XX000',1,500)])

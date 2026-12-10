@@ -71,7 +71,7 @@ def test_orm_matches_migrated_schema(orm_database):
         assert isinstance(session.scalars(select(Tariff.unit_rate)).first(), Decimal)
 
 
-# Expected prices are explicit business examples; SQL is an additional oracle.
+# Independent business examples, without the retired SQL calculator.
 @pytest.mark.parametrize('seconds,km,mode,rate,discount,services,expected', [
     ('0', 99, 'minute', '10', '0', '0', '10.00'),
     ('0.001', 0, 'minute', '10', '0', '0', '10.00'),
@@ -88,14 +88,12 @@ def test_orm_matches_migrated_schema(orm_database):
     ('0', 1, 'km', '123456789012345678901234567890.005', '0', '0',
      '123456789012345678901234567890.01'),
 ])
-def test_price_boundaries(check, seconds, km, mode, rate, discount, services, expected):
+def test_price_boundaries( seconds, km, mode, rate, discount, services, expected):
     values = (D(seconds), km, mode, D(rate), D(discount), D(services))
     with localcontext() as context:
         context.prec = 6  # A caller's precision must not change money results.
         assert calculate_price(*values) == D(expected)
-    sql_result = check(f"SELECT calculate_price({seconds},{km},'{mode}',{rate},{discount},{services});",
-                       controls=False)
-    assert D(sql_result) == D(expected)
+
 
 
 @pytest.mark.parametrize('position,value,expected_name', [

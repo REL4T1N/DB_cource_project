@@ -1,4 +1,4 @@
-"""Scenario tests against real migrations; SQL remains the compatibility oracle."""
+"""Scenario tests against real migrations; independent business expectations."""
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier, Event
@@ -14,9 +14,10 @@ from sqlalchemy.exc import DBAPIError
 
 from app.errors import ApiError
 from app.orm import User, Vehicle
+from app.rental_finish import run_finish_rental
 from app.rental_start import run_start_rental, start_rental
 from app.transactions import operation
-from test_start_rental import SETUP
+from rental_setup import SETUP
 
 
 @pytest.fixture
@@ -46,23 +47,13 @@ def call(factory, key, **changes):
     return run_start_rental(factory, **args)
 
 
-def sql_start(session, args):
-    return session.execute(text('''SELECT * FROM start_rental(:actor_id,:vehicle_id,:tariff_id,
-        CAST(:service_ids AS bigint[]),:promo_code,:request_key)'''), args).mappings().one()
-
-
-def test_success_matches_sql_snapshots_audit_and_replay(rental_database):
+def test_success_snapshots_audit_and_replay(rental_database):
     factory, settings = rental_database
     key = uuid4()
-    args = dict(actor_id=2, vehicle_id=1, tariff_id=1, service_ids=[2, 1], promo_code=' sale ', request_key=key)
-    # Exactly the same initial rows, SQL's writes rolled back before Python.
-    with operation(factory, 2) as session:
-        savepoint = session.begin_nested()
-        oracle = dict(sql_start(session, args))
-        savepoint.rollback()
     result = call(factory, key)
-    for field in result.keys() - {'rental_id', 'start_time'}:
-        assert result[field] == oracle[field], field
+    assert result['status'] == 'active'
+    assert result['selected_vehicle_id'] == result['selected_tariff_id'] == 1
+    assert result['billing_mode'] == 'minute' and result['unit_rate'] == Decimal(10)
     assert result['start_km'] == 60 and result['start_fuel'] == 50
     assert result['service_snapshots'] == [dict(service_id=1, unit_price=Decimal(80)),
                                            dict(service_id=2, unit_price=Decimal(20))]
@@ -79,8 +70,8 @@ def test_success_matches_sql_snapshots_audit_and_replay(rental_database):
     assert {(r['entity'], r['action']) for r in audit} == {('rentals', 'INSERT'), ('vehicles', 'UPDATE')}
     assert call(factory, key, service_ids=[1, 2], promo_code='SALE') == result
     assert state(settings) == saved
-    # Finish through the unchanged SQL path, then change every live input.
-    execute(settings, 'SELECT * FROM finish_rental(2,%s,60,50::smallint,%s)', (result['rental_id'], uuid4()))
+    # Finish through Python, then change every live input.
+    run_finish_rental(factory, 2, result['rental_id'], 60, 50, uuid4())
     execute(settings, """UPDATE tariffs SET unit_rate=99,billing_mode='km',enabled=false;
         UPDATE services SET price=999,enabled=false;
         UPDATE promocodes SET percent=50,enabled=false;
@@ -126,7 +117,7 @@ def test_success_matches_sql_snapshots_audit_and_replay(rental_database):
     pytest.param("UPDATE payments SET status='failed'", dict(actor_id=1), 'DRIVER_NOT_ELIGIBLE', 'verification_status', id='eligibility-before-debt'),
     pytest.param("UPDATE users SET verification_status='verified' WHERE id=1; UPDATE payments SET status='failed'", dict(actor_id=1), 'OUTSTANDING_DEBT', 'actor_id', id='outstanding-debt'),
 ])
-def test_business_rejections_match_sql_and_leave_no_partial_rows(
+def test_business_rejections_leave_no_partial_rows(
         rental_database, setup, changes, code, field):
     factory, settings = rental_database
     baseline = state(settings)
@@ -136,12 +127,6 @@ def test_business_rejections_match_sql_and_leave_no_partial_rows(
         outer = session.begin_nested()
         if setup:
             session.execute(text(setup))
-        sql_savepoint = session.begin_nested()
-        with pytest.raises(DBAPIError) as sql_error:
-            sql_start(session, args)
-        sql_savepoint.rollback()
-        assert sql_error.value.orig.diag.message_primary == code, changes
-        assert sql_error.value.orig.diag.message_detail == '{"field":"' + field + '"}'
         before = {table: session.execute(text(f'SELECT * FROM {table} ORDER BY 1,2')).mappings().all()
                   for table in baseline}
         with pytest.raises(ApiError) as py_error:
@@ -162,7 +147,7 @@ def test_active_rental_and_consumed_promocode(rental_database):
         call(factory, uuid4())
     assert error.value.code == 'ACTIVE_RENTAL'
     assert state(settings) == saved
-    execute(settings, 'SELECT * FROM finish_rental(2,%s,60,50::smallint,%s)', (first['rental_id'], uuid4()))
+    run_finish_rental(factory, 2, first['rental_id'], 60, 50, uuid4())
     saved = state(settings)
     with pytest.raises(ApiError) as error:
         call(factory, uuid4())

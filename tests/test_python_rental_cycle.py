@@ -6,7 +6,10 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 import pytest
+from fastapi.testclient import TestClient
 
+from app.main import create_app
+from app.security import Tokens
 from app.maintenance import Maintenance
 from app.errors import ApiError
 from app.maintenance_schemas import MaintenanceQuery
@@ -24,7 +27,7 @@ from test_finish_api import finish, revenue, state
 from test_maintenance_api import card, close_job, open_job
 from test_payments_api import debts, pay
 from test_rentals_api import db, fleet, start
-from test_start_rental import SETUP
+from rental_setup import SETUP
 
 
 def test_full_cycle_keeps_old_receipts_and_current_orm_history(fleet):
@@ -187,7 +190,8 @@ def test_maintenance_services_check_database_role(workspace, method):
     assert (error.value.status_code, error.value.code) == (403, 'FORBIDDEN')
 
 
-def test_upgrade_acl52_preserves_sql_receipts_keys_and_history(deployment):
+@pytest.mark.parametrize('previous_acl', ['52_backend_roles.sql', '54_backend_roles.sql'])
+def test_upgrade_preserves_sql_receipts_keys_and_history(deployment, previous_acl):
     name = 'cycle_upgrade_' + uuid4().hex
     schema = sql.Identifier(name)
     settings = replace(deployment, schema=name)
@@ -202,7 +206,9 @@ def test_upgrade_acl52_preserves_sql_receipts_keys_and_history(deployment):
                 conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
                              'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
                 for filename in MIGRATIONS:
-                    if filename == '53_operation_reads_orm.sql':
+                    boundary = ('53_operation_reads_orm.sql' if previous_acl == '52_backend_roles.sql'
+                                else '55_retire_legacy_functions.sql')
+                    if filename == boundary:
                         break
                     conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
                     conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (filename,))
@@ -226,16 +232,21 @@ def test_upgrade_acl52_preserves_sql_receipts_keys_and_history(deployment):
                     closed = cursor.execute('SELECT * FROM close_maintenance(1,%s,80,15::smallint,%s)',
                         (opened['maintenance_id'], close_key)).fetchone()
                     cursor.execute('SELECT * FROM start_rental(2,1,1,ARRAY[]::bigint[],NULL,%s)', (uuid4(),))
-                conn.execute((ROOT / 'sql/52_backend_roles.sql').read_text(encoding='utf-8'))
-                conn.execute("INSERT INTO schema_migrations(version) VALUES ('52_backend_roles.sql')")
+                conn.execute((ROOT / 'sql' / previous_acl).read_text(encoding='utf-8'))
+                conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (previous_acl,))
             with psycopg.connect(**settings.connection_kwargs()) as old_backend:
-                assert old_backend.execute(sql.SQL('SELECT total FROM {}.list_maintenance(1,NULL,NULL,NULL,20,0,\'id\')')
-                    .format(schema)).fetchone()[0] == 2
+                if previous_acl == '52_backend_roles.sql':
+                    assert old_backend.execute(sql.SQL('SELECT total FROM {}.list_maintenance(1,NULL,NULL,NULL,20,0,\'id\')')
+                        .format(schema)).fetchone()[0] == 2
+                else:
+                    assert old_backend.execute(sql.SQL('SELECT count(*) FROM {}.maintenance')
+                        .format(schema)).fetchone()[0] == 2
 
             def snapshot():
                 return {table: conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM {}.{} t')
                     .format(schema, sql.Identifier(table))).fetchone()[0]
-                    for table in ('users', 'driving_licenses', 'license_categories', 'vehicles', 'rentals',
+                    for table in ('users', 'driving_licenses', 'license_categories', 'brands', 'models',
+                                  'tariffs', 'services', 'promocodes', 'vehicles', 'rentals',
                                   'rental_services', 'user_promocodes', 'payments', 'maintenance', 'audit_log')}
 
             before = snapshot()
@@ -249,6 +260,35 @@ def test_upgrade_acl52_preserves_sql_receipts_keys_and_history(deployment):
             assert run_open_maintenance(factory, 1, 1, 'inspection', open_key) == opened
             assert run_close_maintenance(factory, 1, opened['maintenance_id'], 80, 15, close_key) == closed
             assert snapshot() == before
+            # HTTP replays under the real restricted LOGIN preserve old SQL receipts.
+            tokens = Tokens(settings)
+            client_headers = {'Authorization': 'Bearer ' + tokens.issue(2)}
+            admin_headers = {'Authorization': 'Bearer ' + tokens.issue(1)}
+            commands = [
+                ('/rentals', client_headers, start_key,
+                 {'vehicle_id': 1, 'tariff_id': 1, 'service_ids': []}, 201, 'rental_id', trip_id),
+                (f'/rentals/{trip_id}/finish', client_headers, finish_key,
+                 {'end_km': 70, 'end_fuel': 14}, 200, 'rental_id', trip_id),
+                (f'/rentals/{trip_id}/payments', client_headers, pay_key,
+                 None, 201, 'payment_id', paid['payment_id']),
+                ('/maintenance', admin_headers, open_key,
+                 {'vehicle_id': 1, 'reason': 'inspection'}, 201, 'maintenance_id', opened['maintenance_id']),
+                (f"/maintenance/{opened['maintenance_id']}/close", admin_headers, close_key,
+                 {'end_km': 80, 'end_fuel': 15}, 200, 'maintenance_id', opened['maintenance_id']),
+            ]
+            with TestClient(create_app(settings)) as client:
+                assert client.get('/health').status_code == 200
+                for path, headers, key, payload, status, field, value in commands:
+                    response = client.post(path, headers={**headers, 'Idempotency-Key': str(key)},
+                                           **({'json': payload} if payload is not None else {}))
+                    assert response.status_code == status, response.text
+                    assert response.json()[field] == value
+                for number in range(1, 10):
+                    params = {} if number in (1, 3, 9) else {
+                        'from': '2025-01-01T00:00:00+03:00', 'to': '2100-01-01T00:00:00+03:00'}
+                    response = client.get(f'/reports/{number}', headers=admin_headers, params=params)
+                    assert response.status_code == 200 and response.json()['report_id'] == number
+            assert snapshot() == before
             rentals, maintenance = Rentals(settings, factory), Maintenance(settings, factory)
             assert rentals.history({'id': 2, 'role': 'client'}, RentalQuery())['total'] == 2
             assert rentals.card({'id': 2, 'role': 'client'}, trip_id)['debt'] == 0
@@ -260,7 +300,7 @@ def test_upgrade_acl52_preserves_sql_receipts_keys_and_history(deployment):
                         backend.execute(sql.SQL('SELECT * FROM {}.{}').format(schema, sql.Identifier(view)))
                 assert backend.execute("SELECT count(*),bool_or(has_function_privilege(current_user,p.oid,'EXECUTE')) "
                     "FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname IN "
-                    "('list_maintenance','get_maintenance_card')", (name,)).fetchone() == (2, False)
+                    "('list_maintenance','get_maintenance_card')", (name,)).fetchone() == (0, None)
     finally:
         factory.kw['bind'].dispose()
         with psycopg.connect(autocommit=True) as conn:

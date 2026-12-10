@@ -121,6 +121,8 @@ def test_upgrade_blocked_client_from_acl46_preserves_history_and_revokes_legacy(
                 conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
                              'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
                 for filename in MIGRATIONS:
+                    if filename == "55_retire_legacy_functions.sql":
+                        break
                     if filename == '47_client_blocking_orm.sql':
                         continue
                     conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
@@ -156,8 +158,7 @@ def test_upgrade_blocked_client_from_acl46_preserves_history_and_revokes_legacy(
                 prepare_database(name, settings.password)
                 assert snapshot() == after
                 with psycopg.connect(**settings.connection_kwargs()) as backend:
-                    assert not backend.execute("SELECT has_function_privilege(current_user,%s,'EXECUTE')",
-                        (name + '.set_client_block(bigint,bigint,integer,boolean,text)',)).fetchone()[0]
+                    assert backend.execute('SELECT to_regprocedure(%s)', (name + '.set_client_block(bigint,bigint,integer,boolean,text)',)).fetchone()[0] is None
     finally:
         factory.kw['bind'].dispose()
         with psycopg.connect(autocommit=True) as conn:

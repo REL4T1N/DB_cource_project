@@ -334,12 +334,12 @@ def test_repeat_migrations_safe_search_path_and_sql_validation(workspace):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)
         signature = ws.settings.schema+'.set_client_block(bigint,bigint,integer,boolean,text)'
-        assert conn.execute("SELECT has_function_privilege('public',%s,'EXECUTE')", (signature,)).fetchone() == (False,)
+        assert conn.execute("SELECT to_regprocedure(%s)", (signature,)).fetchone() == (None,)
         conn.execute('CREATE TEMP TABLE users(id bigint,role text)')
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (ws.regular_id,))
         conn.execute('SET search_path=pg_temp,public')
         statement = sql.SQL('SELECT * FROM {}.set_client_block(%s,%s,%s,%s,%s)').format(sql.Identifier(ws.settings.schema))
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with pytest.raises(psycopg.errors.UndefinedFunction):
             conn.execute(statement, (ws.admin_id, ws.regular_id, 2, True, 'Reason'))
 
 

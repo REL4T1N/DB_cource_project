@@ -410,29 +410,9 @@ def test_migrations_acl_direct_sql_and_temporary_schema_defense(garage):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
         names = ['create_vehicle', 'patch_vehicle', 'delete_vehicle', 'get_vehicle_card', 'list_vehicles']
-        metadata = conn.execute('''SELECT has_function_privilege('public',p.oid,'EXECUTE'),p.prosecdef,p.proconfig
-            FROM pg_proc p WHERE p.pronamespace=%s::regnamespace AND p.proname=ANY(%s)''', (ws.settings.schema, names)).fetchall()
-        assert len(metadata) == 5 and all(not public for public, definer, config in metadata)
-        conn.execute('CREATE TEMP TABLE users(id bigint,role text)')
-        conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (ws.regular_id,))
-        conn.execute('SET search_path=pg_temp,public')
-        args = (ws.regular_id, ws.model, 'PLATE', 'XTA12345678901234', 2024, 'petrol', 15, 100,
-                datetime.fromisoformat('2026-01-01T10:00:00+03:00'))
-        calls = [('create_vehicle', args, 'FORBIDDEN'), ('patch_vehicle', (ws.regular_id, car['id'], None, None, None, None, 'petrol'), 'FORBIDDEN'),
-                 ('delete_vehicle', (ws.regular_id, car['id']), 'FORBIDDEN'), ('get_vehicle_card', (ws.regular_id, car['id']), 'FORBIDDEN'),
-                 ('list_vehicles', (ws.regular_id, None, None, None, None, 20, 0, 'id'), 'FORBIDDEN'),
-                 ('create_vehicle', (ws.admin_id, *args[1:6], -1, *args[7:]), 'INVALID_RESOURCE'),
-                 ('patch_vehicle', (ws.admin_id, car['id'], None, None, None, None, None), 'INVALID_RESOURCE'),
-                 ('patch_vehicle', (ws.admin_id, car['id'], None, None, None, 1885, None), 'INVALID_RESOURCE'),
-                 ('list_vehicles', (ws.admin_id, None, None, 'bad', None, 20, 0, 'id'), 'INVALID_QUERY'),
-                 ('list_vehicles', (ws.admin_id, None, None, None, None, 101, 0, 'id'), 'INVALID_QUERY'),
-                 ('list_vehicles', (ws.admin_id, None, None, None, None, 20, -1, 'id'), 'INVALID_QUERY'),
-                 ('list_vehicles', (ws.admin_id, None, None, None, None, 20, 0, 'vin'), 'INVALID_QUERY')]
-        for name, parameters, code in calls:
-            statement = sql.SQL('SELECT * FROM {}.{}({})').format(sql.Identifier(ws.settings.schema), sql.Identifier(name),
-                sql.SQL(',').join(sql.Placeholder() for _ in parameters))
-            with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                conn.execute(statement, parameters)
+        assert conn.execute('SELECT count(*) FROM pg_proc WHERE pronamespace=%s::regnamespace '
+                            'AND proname=ANY(%s)', (ws.settings.schema, names)).fetchone() == (0,)
+
 
 
 def test_openapi_documents_fleet_contract(workspace):
