@@ -26,6 +26,7 @@ MIGRATIONS = (
     "47_client_blocking_orm.sql",
     "49_fleet_orm.sql",
     "51_offers_orm.sql",
+    "53_operation_reads_orm.sql",
 )
 
 
@@ -35,7 +36,7 @@ FUNCTION_UPDATES = (
 )
 
 # Current ACL snapshot is applied by managed deployment, after schema migrations.
-ACL_VERSION = '52_backend_roles.sql'
+ACL_VERSION = '54_backend_roles.sql'
 
 
 def migrate():
