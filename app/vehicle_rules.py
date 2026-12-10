@@ -1,4 +1,4 @@
-"""Vehicle preparation rules shared by live creation and future batch imports."""
+"""Vehicle preparation rules shared by live creation and batch imports."""
 import re
 
 from sqlalchemy import extract, func, select
@@ -22,13 +22,20 @@ def normalize_vehicle_fields(session, fields):
     fields = dict(fields)
     names = [name for name in ('license_plate_number', 'vin', 'fuel_type') if name in fields]
     if names:
-        expressions = [func.btrim(fields[name]) if name == 'fuel_type'
-                       else func.upper(func.btrim(fields[name])) for name in names]
+        expressions = [normalized_vehicle_expression(name, fields[name]) for name in names]
         fields.update(zip(names, session.execute(select(*expressions)).one()))
-    if (any(not fields[name] for name in names)
+    validate_normalized_fields(fields)
+    return fields
+
+
+def normalized_vehicle_expression(name, value):
+    return func.btrim(value) if name == 'fuel_type' else func.upper(func.btrim(value))
+
+
+def validate_normalized_fields(fields):
+    if (any(not fields[name] for name in ('license_plate_number', 'vin', 'fuel_type') if name in fields)
             or ('vin' in fields and not re.fullmatch('[A-HJ-NPR-Z0-9]{17}', fields['vin']))):
         raise ApiError(422, 'INVALID_RESOURCE')
-    return fields
 
 
 def commissioning_year(session, commissioned_at):
@@ -37,6 +44,7 @@ def commissioning_year(session, commissioned_at):
 
 def vehicle_record(fields, commissioned_year):
     """Prepare one normalized record without I/O, usable by batch writers."""
+    validate_normalized_fields(fields)
     if (fields['manufacture_year'] < 1886 or fields['manufacture_year'] > 32767
             or fields['manufacture_year'] > commissioned_year
             or fields['model_id'] <= 0 or fields['kilometrage'] < 0):
