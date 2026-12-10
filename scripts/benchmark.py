@@ -3,11 +3,19 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sys
+from time import perf_counter
 from uuid import uuid4
 
-from db import SQL, run
-from generate_data import generate
-from migrate import MIGRATIONS
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+
+from scripts.db import SQL, run
+from scripts.generate_data import generate
+from scripts.migrate import MIGRATIONS
 
 
 def benchmark(output):
@@ -20,7 +28,17 @@ def benchmark(output):
         # Только индексы чтения 11 исключены; все ключи целостности остаются.
         run('BEGIN;\n' + '\n'.join((SQL / f).read_text() for f in MIGRATIONS
                                     if f != '11_indexes.sql') + '\nCOMMIT;')
-        generate(100000, 42, 'load')
+        statements = 0
+        def count_statement(conn, cursor, statement, params, context, many):
+            nonlocal statements
+            statements += 1
+        event.listen(Engine, 'before_cursor_execute', count_statement)
+        began = perf_counter()
+        try:
+            generation = generate(100000, 42, 'load')
+        finally:
+            event.remove(Engine, 'before_cursor_execute', count_statement)
+        generation.update(seconds=round(perf_counter()-began, 3), sql_statements=statements)
         params = dict(after_id=0, client_id=2, from_ts='2025-02-01T00:00:00+03:00',
                       to_ts='2025-02-02T00:00:00+03:00',
                       trip_from='2025-01-01T00:00:00+03:00', trip_to='2030-01-01T00:00:00+03:00')
@@ -32,7 +50,8 @@ def benchmark(output):
             'shared_buffers',current_setting('shared_buffers'), 'work_mem',current_setting('work_mem'),
             'random_page_cost',current_setting('random_page_cost'),'jit',current_setting('jit'));
             """, tuples=True))
-        metadata.update(seed=42, profile='load', params=params, repetitions=3, warmups=1)
+        metadata.update(seed=42, profile='load', params=params, repetitions=3, warmups=1,
+                        generation=generation)
         queries = [q.strip() + ';' for q in (SQL / '12_performance.sql').read_text().split(';') if 'EXPLAIN (' in q]
         for phase in ('before', 'after'):
             if phase == 'after':
