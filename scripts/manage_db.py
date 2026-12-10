@@ -9,7 +9,7 @@ import psycopg
 from psycopg import sql
 
 from app.config import ConfigurationError, schema_name
-from scripts.migrate import ACL_VERSION, MIGRATIONS
+from scripts.migrate import ACL_FILE, ACL_VERSION, ACL_MARKER, database_state, MigrationStateError
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "carsharing_owner"
@@ -41,8 +41,17 @@ def owner_environment(schema):
 
 def run_script(filename, schema, *args):
     # Passwords remain in the subprocess environment, never command-line arguments.
-    subprocess.run([sys.executable, str(ROOT / "scripts" / filename), *args],
-                   env=owner_environment(schema), check=True, capture_output=True)
+    try:
+        subprocess.run([sys.executable, str(ROOT / "scripts" / filename), *args],
+                       env=owner_environment(schema), check=True, capture_output=True)
+    except subprocess.CalledProcessError as error:
+        # Only application-authored state errors cross the CLI boundary.
+        # SQL/server diagnostics still take the existing sanitized error path.
+        message = error.stderr.decode('utf-8', 'replace').strip()
+        prefix = 'Migration state error: '
+        if filename == 'migrate.py' and message.startswith(prefix) and '\n' not in message:
+            raise MigrationStateError(message[len(prefix):]) from None
+        raise
 
 
 def prepare_database(schema, password):
@@ -53,6 +62,7 @@ def prepare_database(schema, password):
         # Keep role/schema preparation and migrations/ACL serial across setup commands.
         conn.execute("SELECT pg_advisory_lock(7812510600)")
         with conn.transaction():
+            conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
             ensure_role(conn, OWNER)
             ensure_role(conn, API)
             ensure_role(conn, BACKEND, login=True)
@@ -71,6 +81,10 @@ def prepare_database(schema, password):
                 (schema, BACKEND, schema, BACKEND)).fetchone()[0]
             if owned:
                 raise ConfigurationError("Backend must not own application objects")
+            operator_role = conn.execute('SELECT current_user').fetchone()[0]
+            conn.execute(sql.SQL('SET LOCAL ROLE {}').format(sql.Identifier(OWNER)))
+            database_state(conn, schema)
+            conn.execute(sql.SQL('SET LOCAL ROLE {}').format(sql.Identifier(operator_role)))
             conn.execute(sql.SQL("ALTER ROLE {} INHERIT PASSWORD {}").format(
                 sql.Identifier(BACKEND), sql.Literal(password)))
             conn.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(API), sql.Identifier(BACKEND)))
@@ -82,16 +96,21 @@ def prepare_database(schema, password):
 
         run_script("migrate.py", schema)
         with conn.transaction():
+            conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
-            applied = {row[0] for row in conn.execute('SELECT version FROM schema_migrations')}
-            if not set(MIGRATIONS).issubset(applied):
-                raise ConfigurationError('Current ACL requires the complete schema migration history')
+            state = database_state(conn, schema)
+            if state not in {'schema_only', 'baseline', 'legacy'}:
+                raise ConfigurationError('Current ACL requires a completed schema')
             # One current snapshot, reapplied atomically. Never replay legacy
             # grants that revoke ORM rights or refer to retired functions.
-            conn.execute((ROOT / 'sql' / ACL_VERSION).read_text(encoding='utf-8-sig'))
-            conn.execute('INSERT INTO schema_migrations(version) VALUES (%s) ON CONFLICT DO NOTHING',
-                         (ACL_VERSION,))
+            conn.execute((ROOT / 'sql' / ACL_FILE).read_text(encoding='utf-8-sig'))
+            if state != 'legacy':
+                if state == 'schema_only':
+                    conn.execute(sql.SQL('ALTER TABLE users ADD CONSTRAINT {} CHECK (id IS NOT NULL)')
+                                 .format(sql.Identifier(ACL_MARKER)))
+                conn.execute('INSERT INTO schema_migrations(version,applied_at) VALUES (%s,clock_timestamp()) ON CONFLICT DO NOTHING',
+                             (ACL_VERSION,))
 
 
 def seed_demo(schema):
@@ -113,7 +132,7 @@ def main():
             with psycopg.connect() as conn:
                 conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
                 conn.execute(sql.SQL("REFRESH MATERIALIZED VIEW {}.mv_monthly_revenue").format(sql.Identifier(schema)))
-    except ConfigurationError as exc:
+    except (ConfigurationError, MigrationStateError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except (psycopg.Error, subprocess.SubprocessError, OSError):

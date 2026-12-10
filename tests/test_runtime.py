@@ -14,7 +14,7 @@ import pytest
 from app.config import ConfigurationError, Settings
 from app.main import create_app
 from scripts.manage_db import BACKEND, OWNER, prepare_database, seed_demo
-from scripts.migrate import ACL_VERSION
+from scripts.migrate import ACL_VERSION, BASELINE_VERSION
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def test_unavailable_database_or_schema_is_sanitized_503(runtime, override, capl
     assert runtime.jwt_secret not in response.text + caplog.text
 
 
-@pytest.mark.parametrize('version', ['11_indexes.sql', '43_orm_accounts.sql', '45_verification_audit.sql', '47_client_blocking_orm.sql', '49_fleet_orm.sql', '51_offers_orm.sql', '53_operation_reads_orm.sql', '55_retire_legacy_functions.sql', ACL_VERSION])
+@pytest.mark.parametrize('version', [BASELINE_VERSION, ACL_VERSION])
 def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime, version):
     table = sql.Identifier(runtime.schema, "schema_migrations")
     with psycopg.connect(autocommit=True) as admin, TestClient(create_app(runtime)) as client:

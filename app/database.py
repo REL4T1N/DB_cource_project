@@ -11,22 +11,14 @@ from psycopg.types.json import set_json_loads
 
 from app.errors import ApiError
 
-from scripts.migrate import ACL_VERSION, FUNCTION_UPDATES, MIGRATIONS
-from scripts.retired_functions import RETIRED_NAMES
+from scripts.migrate import database_state, MigrationStateError
 
 
 def is_ready(settings):
-    expected = {ACL_VERSION} | set(MIGRATIONS) | {version for version, _ in FUNCTION_UPDATES}
     try:
         with psycopg.connect(**settings.connection_kwargs(), autocommit=True) as conn:
-            rows = conn.execute(sql.SQL("SELECT version FROM {}.schema_migrations").format(
-                sql.Identifier(settings.schema))).fetchall()
-            if not expected.issubset({row[0] for row in rows}):
-                return False
-            return not conn.execute("""SELECT EXISTS(SELECT FROM pg_proc
-                WHERE pronamespace=%s::regnamespace AND proname=ANY(%s))""",
-                (settings.schema, list(RETIRED_NAMES))).fetchone()[0]
-    except psycopg.Error:
+            return database_state(conn, settings.schema) in {'baseline', 'legacy'}
+    except (psycopg.Error, MigrationStateError):
         # A readiness response must not expose SQL, credentials or connection details.
         return False
 

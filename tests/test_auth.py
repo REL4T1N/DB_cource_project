@@ -20,7 +20,6 @@ from app.main import create_app
 from app.security import verify_password
 from app.transactions import make_session_factory
 from scripts.manage_db import BACKEND, OWNER, ROOT, prepare_database
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
 
 
 _phones = count(100)
@@ -380,24 +379,15 @@ def test_orm_accounts_are_qualified_and_legacy_execute_is_revoked(client, auth_s
         factory.kw['bind'].dispose()
 
 
-def test_upgrade_tb01_and_repeat_acl_preserve_history_and_accounts(auth_settings):
+def test_repeat_baseline_setup_preserves_history_and_accounts(auth_settings):
     schema_name = "auth_upgrade_" + uuid4().hex
     schema = sql.Identifier(schema_name)
     try:
+        prepare_database(schema_name, auth_settings.password)
         with psycopg.connect(autocommit=True) as admin:
             with admin.transaction():
-                admin.execute(sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}; SET LOCAL ROLE {}; SET LOCAL search_path={};").format(
-                    schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
-                admin.execute("CREATE TABLE schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp)")
-                for filename in MIGRATIONS:
-                    if filename == "55_retire_legacy_functions.sql":
-                        break
-                    if filename in {"15_accounts.sql", "43_orm_accounts.sql"}:
-                        continue
-                    admin.execute((ROOT / "sql" / filename).read_text(encoding="utf-8"))
-                    admin.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (filename,))
-                for version, _ in FUNCTION_UPDATES:
-                    admin.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (version,))
+                admin.execute(sql.SQL("SET LOCAL ROLE {}; SET LOCAL search_path={};").format(
+                    sql.Identifier(OWNER), schema))
                 admin.execute((ROOT / "tests/control.sql").read_text(encoding="utf-8"))
             history = admin.execute(sql.SQL("SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM {}.rentals r").format(schema)).fetchone()[0]
             original_users = admin.execute(sql.SQL("SELECT jsonb_agg(to_jsonb(u) ORDER BY id) FROM {}.users u").format(schema)).fetchone()[0]

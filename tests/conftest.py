@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT / "scripts"))
 from db import SQL, run
 from reports import report_sql
-from migrate import MIGRATIONS
+from migrate import BASELINE_FILES
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def check():
         name = "stage_test_" + uuid.uuid4().hex
         files = ["01_schema.sql","02_constraints.sql"]
         if migrated:
-            files = MIGRATIONS
+            files = BASELINE_FILES
         script = "\n".join((SQL / f).read_text(encoding="utf-8") for f in files)
         data = (ROOT / "tests/control.sql").read_text(encoding="utf-8") if controls else ""
         return run(f"BEGIN; CREATE SCHEMA {name}; SET LOCAL search_path={name};\n"
@@ -41,7 +41,7 @@ def orm_database():
             # Run the real migrations, not ORM-generated DDL.
             with conn.transaction():
                 conn.execute(sql.SQL('SET LOCAL search_path={}').format(sql.Identifier(name)))
-                for filename in MIGRATIONS:
+                for filename in BASELINE_FILES:
                     conn.execute((SQL / filename).read_text(encoding='utf-8'))
                 conn.execute((SQL.parent / 'tests/control.sql').read_text(encoding='utf-8'))
             settings = Settings(host=conn.info.host, port=conn.info.port,
