@@ -7,7 +7,6 @@ import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from dataclasses import replace
 from fastapi.testclient import TestClient
 import psycopg
 from psycopg import sql
@@ -16,8 +15,8 @@ import pytest
 from app.main import create_app
 from app.schemas import RegisterRequest
 from scripts.create_admin import provision_admin
-from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from scripts.manage_db import OWNER, prepare_database
+from baseline_setup import populated_baseline
 # Reuse the real deployment and authenticated API fixtures from TB03.
 from test_administration import account_data, deployment, login_headers, operator, workspace
 
@@ -496,38 +495,19 @@ def test_sql_permissions_checks_and_repeat_setup(workspace):
     assert decide(ws, 1).status_code == 200
 
 
-def test_upgrade_from_tb03_preserves_users_rentals_audit_and_enables_documents(deployment):
-    name = "verification_upgrade_" + uuid4().hex
-    schema = sql.Identifier(name)
-    try:
-        with psycopg.connect(autocommit=True) as conn:
-            with conn.transaction():
-                conn.execute(sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}; SET LOCAL ROLE {}; SET LOCAL search_path={}").format(
-                    schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
-                conn.execute("CREATE TABLE schema_migrations(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT current_timestamp)")
-                for filename in MIGRATIONS:
-                    if filename == "55_retire_legacy_functions.sql":
-                        break
-                    if filename == "19_verifications.sql":
-                        continue
-                    conn.execute((ROOT / "sql" / filename).read_text(encoding="utf-8"))
-                    conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (filename,))
-                for version, _ in FUNCTION_UPDATES:
-                    conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (version,))
-                conn.execute((ROOT / "tests/control.sql").read_text(encoding="utf-8"))
-            def history():
-                return [conn.execute(sql.SQL("SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM {}.{} t").format(schema, sql.Identifier(table))).fetchone()[0]
-                        for table in ("users", "rentals", "audit_log")]
-            before = history()
-            prepare_database(name, deployment.password)
-            assert history() == before
-            with TestClient(create_app(replace(deployment, schema=name))) as client:
-                account = account_data()
-                assert client.post("/auth/register", json=account).status_code == 201
-                headers = login_headers(client, account)
-                result = client.put("/me/driving-license", json=document(), headers=headers)
-                assert result.status_code == 200 and result.json()["review_version"] == 1
-                assert client.get("/health").status_code == 200
-    finally:
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(schema))
+def test_populated_baseline_repeats_preserve_history_and_support_documents(deployment):
+    with populated_baseline(deployment) as (settings, conn, _):
+        def history():
+            return [conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM {} t')
+                                 .format(sql.Identifier(table))).fetchone()[0]
+                    for table in ('users', 'rentals', 'audit_log')]
+        before = history()
+        prepare_database(settings.schema, settings.password)
+        assert history() == before
+        with TestClient(create_app(settings)) as client:
+            account = account_data()
+            assert client.post('/auth/register', json=account).status_code == 201
+            headers = login_headers(client, account)
+            result = client.put('/me/driving-license', json=document(), headers=headers)
+            assert result.status_code == 200 and result.json()['review_version'] == 1
+            assert client.get('/health').status_code == 200

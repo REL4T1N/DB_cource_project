@@ -1,10 +1,8 @@
 """Phase 1: account cutover, commit failures and anonymous transaction context."""
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import date
 from threading import Barrier
 from types import SimpleNamespace
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import psycopg
@@ -20,9 +18,8 @@ from app.schemas import RegisterRequest
 from app.security import hash_password, verify_password
 from app.transactions import anonymous_operation, make_session_factory, operation
 from scripts.create_admin import provision_admin
-from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.migrate import ACL_VERSION
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from scripts.manage_db import prepare_database
+from baseline_setup import populated_baseline
 from test_administration import account_data, operator
 from test_auth import auth, auth_settings, login, payload, register
 
@@ -159,62 +156,29 @@ def test_registration_races_operator_without_promoting_client(client, auth_setti
         assert verify_password(winner['password'], rows[0][1])
 
 
-def test_upgrade_populated_v42_and_two_repeats_preserve_data_and_final_acl(auth_settings):
-    name = 'accounts_upgrade_' + uuid4().hex
-    schema = sql.Identifier(name)
-    legacy_acl = ['13_roles.sql', '14_runtime_roles.sql', '16_account_roles.sql',
-                  '18_administration_roles.sql', '20_verification_roles.sql',
-                  '22_rental_catalog_roles.sql', '24_revenue_report_roles.sql',
-                  '26_maintenance_roles.sql', '28_current_debts_roles.sql',
-                  '30_client_blocking_roles.sql', '32_brand_model_roles.sql',
-                  '34_vehicle_roles.sql', '36_offer_roles.sql', '38_promocode_roles.sql',
-                  '40_analytics_roles.sql', '42_operation_roles.sql']
-    settings = replace(auth_settings, schema=name)
-    try:
-        with psycopg.connect(autocommit=True) as conn:
-            with conn.transaction():
-                conn.execute(sql.SQL('CREATE SCHEMA {} AUTHORIZATION {}; SET LOCAL ROLE {}; '
-                                     'SET LOCAL search_path={}').format(
-                    schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
-                conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
-                             'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
-                for filename in MIGRATIONS:
-                    if filename == "55_retire_legacy_functions.sql":
-                        break
-                    if filename == '43_orm_accounts.sql':
-                        continue
-                    conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (filename,))
-                for version, _ in FUNCTION_UPDATES:
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (version,))
-                conn.execute((ROOT / 'tests/control.sql').read_text(encoding='utf-8'))
-                for filename in legacy_acl:
-                    conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
-            snapshot = sql.SQL("""SELECT jsonb_object_agg(t, rows) FROM (
-                SELECT 'users' t, jsonb_agg(to_jsonb(u) ORDER BY id) rows FROM {}.users u
-                UNION ALL SELECT 'rentals',jsonb_agg(to_jsonb(r) ORDER BY id) FROM {}.rentals r
-                UNION ALL SELECT 'audit',jsonb_agg(to_jsonb(a) ORDER BY id) FROM {}.audit_log a
-                UNION ALL SELECT 'migrations',jsonb_agg(to_jsonb(m) ORDER BY version)
-                    FROM {}.schema_migrations m WHERE version NOT IN ('43_orm_accounts.sql','55_retire_legacy_functions.sql',%s)
-            ) snapshots""").format(schema, schema, schema, schema)
-            before = conn.execute(snapshot, (ACL_VERSION,)).fetchone()[0]
-            for _ in range(3):  # Initial upgrade, followed by two preparations.
-                prepare_database(name, settings.password)
-                assert conn.execute(snapshot, (ACL_VERSION,)).fetchone()[0] == before
-                with psycopg.connect(**settings.connection_kwargs()) as backend:
-                    assert backend.execute('SELECT to_regprocedure(%s)',
-                        (name + '.register_client(text,date,text,text,text)',)).fetchone()[0] is None
-                    assert backend.execute('SELECT has_column_privilege(current_user,%s,\'email\',\'INSERT\')',
-                                           (name + '.users',)).fetchone()[0]
-                    assert not backend.execute('SELECT has_column_privilege(current_user,%s,\'role\',\'INSERT\')',
-                                               (name + '.users',)).fetchone()[0]
-            with TestClient(create_app(settings)) as upgraded:
-                data, user_id = register(upgraded)
-                assert upgraded.get('/me', headers=auth(login(upgraded, data))).json()['id'] == user_id
-                assert upgraded.get('/health').status_code == 200
-    finally:
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(schema))
+def test_populated_baseline_repeats_preserve_accounts_history_and_acl(auth_settings):
+    with populated_baseline(auth_settings) as (settings, conn, _):
+        query = """SELECT jsonb_object_agg(t, rows) FROM (
+            SELECT 'users' t,jsonb_agg(to_jsonb(u) ORDER BY id) rows FROM users u
+            UNION ALL SELECT 'rentals',jsonb_agg(to_jsonb(r) ORDER BY id) FROM rentals r
+            UNION ALL SELECT 'audit',jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_log a
+            UNION ALL SELECT 'migrations',jsonb_agg(to_jsonb(m) ORDER BY version) FROM schema_migrations m
+        ) snapshots"""
+        before = conn.execute(query).fetchone()[0]
+        for _ in range(3):
+            prepare_database(settings.schema, settings.password)
+            assert conn.execute(query).fetchone()[0] == before
+            with psycopg.connect(**settings.connection_kwargs()) as backend:
+                assert backend.execute('SELECT to_regprocedure(%s)',
+                    (settings.schema + '.register_client(text,date,text,text,text)',)).fetchone() == (None,)
+                assert backend.execute("SELECT has_column_privilege(current_user,%s,'email','INSERT')",
+                    (settings.schema + '.users',)).fetchone() == (True,)
+                assert backend.execute("SELECT has_column_privilege(current_user,%s,'role','INSERT')",
+                    (settings.schema + '.users',)).fetchone() == (False,)
+        with TestClient(create_app(settings)) as client:
+            data, user_id = register(client)
+            assert client.get('/me', headers=auth(login(client, data))).json()['id'] == user_id
+            assert client.get('/health').status_code == 200
 
 
 @pytest.mark.parametrize('state,failures,attempts', [

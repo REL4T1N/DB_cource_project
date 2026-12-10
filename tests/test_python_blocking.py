@@ -3,20 +3,18 @@ import psycopg
 from psycopg import sql
 import pytest
 from sqlalchemy import text
-from dataclasses import replace
-from uuid import uuid4
 
 from app.administration import Administration
 from app.client_blocking import set_client_block
 from app.errors import ApiError
 from app.orm import User
-from app.schemas import UnblockClientRequest
+from app.schemas import BlockClientRequest, UnblockClientRequest
 from app.transactions import make_session_factory, operation
 from test_administration import deployment, workspace
 from test_blocking_api import block, unblock, profile, state
 from test_verifications import user_audit
-from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from scripts.manage_db import prepare_database
+from baseline_setup import populated_baseline
 
 
 @pytest.mark.parametrize('blocked', [True, False])
@@ -107,59 +105,29 @@ def test_service_rejects_invalid_review_parameters(workspace, version, blocked, 
     assert state(ws) == before
 
 
-def test_upgrade_blocked_client_from_acl46_preserves_history_and_revokes_legacy(deployment):
-    name = 'blocking_upgrade_' + uuid4().hex
-    schema = sql.Identifier(name)
-    settings = replace(deployment, schema=name)
-    factory = make_session_factory(settings)
-    try:
-        with psycopg.connect(autocommit=True) as conn:
-            with conn.transaction():
-                conn.execute(sql.SQL('CREATE SCHEMA {} AUTHORIZATION {}; SET LOCAL ROLE {}; '
-                                     'SET LOCAL search_path={}').format(
-                    schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
-                conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
-                             'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
-                for filename in MIGRATIONS:
-                    if filename == "55_retire_legacy_functions.sql":
-                        break
-                    if filename == '47_client_blocking_orm.sql':
-                        continue
-                    conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (filename,))
-                for version, _ in FUNCTION_UPDATES:
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (version,))
-                conn.execute((ROOT / 'tests/control.sql').read_text(encoding='utf-8'))
-                admin_id = conn.execute("""INSERT INTO users(full_name,birth_date,phone,email,
-                    password_hash,role,verification_status) VALUES ('Upgrade admin','1990-01-01',
-                    '+79000000011','upgradeadmin@example.test','$argon2id$unused','admin',NULL)
-                    RETURNING id""").fetchone()[0]
-                conn.execute((ROOT / 'sql/46_backend_roles.sql').read_text(encoding='utf-8'))
-                conn.execute("INSERT INTO schema_migrations(version) VALUES ('46_backend_roles.sql')")
-            with psycopg.connect(**settings.connection_kwargs()) as old_backend:
-                old_backend.execute(sql.SQL('SELECT * FROM {}.set_client_block(%s,1,0,true,%s)').format(schema),
-                                    (admin_id, 'Original block reason'))
+def test_blocked_baseline_repeats_preserve_history_and_audit(deployment):
+    with populated_baseline(deployment) as (settings, conn, factory):
+        actor = conn.execute("""INSERT INTO users(full_name,birth_date,phone,email,password_hash,role,verification_status)
+            VALUES ('Admin','1990-01-01','+79000000011','admin@example.test','disabled','admin',NULL)
+            RETURNING id""").fetchone()[0]
+        service = Administration(settings, factory)
+        service.set_block(actor, 1, BlockClientRequest(expected_version=0, reason='Original block'), blocked=True)
 
-            def snapshot():
-                return [conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM {}.{} t')
-                    .format(schema, sql.Identifier(table))).fetchone()[0]
+        def snapshot():
+            return [conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM {} t')
+                                 .format(sql.Identifier(table))).fetchone()[0]
                     for table in ('users', 'rentals', 'audit_log')]
 
-            before = snapshot()
-            prepare_database(name, settings.password)
-            assert snapshot() == before
-            result = Administration(settings, factory).set_block(admin_id, 1,
-                UnblockClientRequest(expected_version=1), blocked=False)
-            assert result['verification_status'] == 'pending' and result['review_version'] == 2
-            assert conn.execute(sql.SQL("SELECT count(*) FROM {}.audit_log WHERE entity='users' "
-                                        'AND entity_id=1').format(schema)).fetchone() == (2,)
-            after = snapshot()
-            for _ in range(2):
-                prepare_database(name, settings.password)
-                assert snapshot() == after
-                with psycopg.connect(**settings.connection_kwargs()) as backend:
-                    assert backend.execute('SELECT to_regprocedure(%s)', (name + '.set_client_block(bigint,bigint,integer,boolean,text)',)).fetchone()[0] is None
-    finally:
-        factory.kw['bind'].dispose()
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(schema))
+        before = snapshot()
+        prepare_database(settings.schema, settings.password)
+        assert snapshot() == before
+        result = service.set_block(actor, 1, UnblockClientRequest(expected_version=1), blocked=False)
+        assert result['verification_status'] == 'pending' and result['review_version'] == 2
+        assert conn.execute("SELECT count(*) FROM audit_log WHERE entity='users' AND entity_id=1").fetchone() == (2,)
+        after = snapshot()
+        for _ in range(2):
+            prepare_database(settings.schema, settings.password)
+            assert snapshot() == after
+            with psycopg.connect(**settings.connection_kwargs()) as backend:
+                assert backend.execute('SELECT to_regprocedure(%s)',
+                    (settings.schema + '.set_client_block(bigint,bigint,integer,boolean,text)',)).fetchone() == (None,)

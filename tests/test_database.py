@@ -1,11 +1,9 @@
 import pytest
-from db import SQL
 
 
-def test_migration_preserves_service(check):
-    sql = "INSERT INTO services(name,price) VALUES ('Кресло',80);\n"
-    sql += (SQL / "05_migration.sql").read_text(encoding="utf-8")
-    assert check(sql+"\nSELECT id,name,price,enabled FROM services;",controls=False,migrated=False)=="1|Кресло|80.00|t"
+def test_baseline_service_is_enabled_by_default(check):
+    assert check("INSERT INTO services(name,price) VALUES ('Кресло',80); "
+                 "SELECT id,name,price,enabled FROM services;", controls=False)=="1|Кресло|80.00|t"
 
 
 @pytest.mark.parametrize("bad_sql",[
@@ -18,8 +16,8 @@ def test_migration_preserves_service(check):
 ])
 def test_constraints(check,bad_sql):
     with pytest.raises(RuntimeError,match="violates|нарушает"):
-        # Проверяем исходные CHECK без перехвата ошибки триггером завершённой аренды.
-        check(bad_sql+";", migrated=False)
+        # Проверяем действующие CHECK без перехвата ошибки защитным триггером.
+        check(bad_sql+";", triggers=False)
 
 
 def test_no_two_active_rentals(check):

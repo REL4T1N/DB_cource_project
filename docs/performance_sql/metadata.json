@@ -1,0 +1,491 @@
+{
+  "version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg13+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "rentals": 100020,
+  "payments": 100001,
+  "vehicles": 33,
+  "clients": 102,
+  "start_min": "2025-01-31T09:00:00+03:00",
+  "start_max": "2025-08-12T21:36:00+03:00",
+  "shared_buffers": "128MB",
+  "work_mem": "4MB",
+  "random_page_cost": "4",
+  "jit": "on",
+  "seed": 42,
+  "profile": "load",
+  "params": {
+    "after_id": 0,
+    "client_id": 2,
+    "from_ts": "2025-02-01T00:00:00+03:00",
+    "to_ts": "2025-02-02T00:00:00+03:00",
+    "trip_from": "2025-01-01T00:00:00+03:00",
+    "trip_to": "2030-01-01T00:00:00+03:00"
+  },
+  "repetitions": 3,
+  "warmups": 1,
+  "generation": {
+    "version": "python-events-v1",
+    "seed": 42,
+    "profile": "load",
+    "batch_size": 500,
+    "completed": 100000,
+    "active": 20,
+    "vehicles": 33,
+    "users": 102,
+    "rentals": 100020,
+    "payments": 100001,
+    "maintenance": 3722,
+    "rental_services": 14016,
+    "user_promocodes": 2,
+    "batches": 200,
+    "seconds": 126.82,
+    "sql_statements": 9383
+  },
+  "schema": "benchmark_844229c2815e49fe820cba32ba0421ea",
+  "schema_source": {
+    "baseline": "baseline_v1",
+    "migrations": [
+      "0001_migration_history"
+    ],
+    "omitted_indexes": "baseline/03_indexes.sql",
+    "ready_installation": false
+  },
+  "before_indexes": [
+    {
+      "name": "audit_log_pkey",
+      "bytes": 4513792,
+      "definition": "CREATE UNIQUE INDEX audit_log_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.audit_log USING btree (id)"
+    },
+    {
+      "name": "brands_name_normalized",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX brands_name_normalized ON benchmark_844229c2815e49fe820cba32ba0421ea.brands USING btree (lower(btrim(name)))"
+    },
+    {
+      "name": "brands_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX brands_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.brands USING btree (id)"
+    },
+    {
+      "name": "driving_licenses_driving_license_id_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX driving_licenses_driving_license_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.driving_licenses USING btree (driving_license_id)"
+    },
+    {
+      "name": "driving_licenses_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX driving_licenses_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.driving_licenses USING btree (id)"
+    },
+    {
+      "name": "driving_licenses_user_id_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX driving_licenses_user_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.driving_licenses USING btree (user_id)"
+    },
+    {
+      "name": "license_categories_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX license_categories_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.license_categories USING btree (license_id, category)"
+    },
+    {
+      "name": "maintenance_closed_by_close_key_key",
+      "bytes": 204800,
+      "definition": "CREATE UNIQUE INDEX maintenance_closed_by_close_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (closed_by, close_key)"
+    },
+    {
+      "name": "maintenance_opened_by_open_key_key",
+      "bytes": 40960,
+      "definition": "CREATE UNIQUE INDEX maintenance_opened_by_open_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (opened_by, open_key)"
+    },
+    {
+      "name": "maintenance_pkey",
+      "bytes": 106496,
+      "definition": "CREATE UNIQUE INDEX maintenance_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (id)"
+    },
+    {
+      "name": "maintenance_source_rental_id_key",
+      "bytes": 106496,
+      "definition": "CREATE UNIQUE INDEX maintenance_source_rental_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (source_rental_id)"
+    },
+    {
+      "name": "models_name_normalized",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX models_name_normalized ON benchmark_844229c2815e49fe820cba32ba0421ea.models USING btree (brand_id, lower(btrim(name)))"
+    },
+    {
+      "name": "models_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX models_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.models USING btree (id)"
+    },
+    {
+      "name": "monthly_revenue_month",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX monthly_revenue_month ON benchmark_844229c2815e49fe820cba32ba0421ea.mv_monthly_revenue USING btree (month)"
+    },
+    {
+      "name": "one_active_client",
+      "bytes": 819200,
+      "definition": "CREATE UNIQUE INDEX one_active_client ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id) WHERE (status = 'active'::text)"
+    },
+    {
+      "name": "one_active_vehicle",
+      "bytes": 802816,
+      "definition": "CREATE UNIQUE INDEX one_active_vehicle ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (vehicle_id) WHERE (status = 'active'::text)"
+    },
+    {
+      "name": "one_open_maintenance",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX one_open_maintenance ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (vehicle_id) WHERE (closed_at IS NULL)"
+    },
+    {
+      "name": "one_successful_payment",
+      "bytes": 2252800,
+      "definition": "CREATE UNIQUE INDEX one_successful_payment ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (rental_id) WHERE (status = 'succeeded'::text)"
+    },
+    {
+      "name": "payment_simulator_config_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX payment_simulator_config_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.payment_simulator_config USING btree (singleton)"
+    },
+    {
+      "name": "payments_pkey",
+      "bytes": 2260992,
+      "definition": "CREATE UNIQUE INDEX payments_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (id)"
+    },
+    {
+      "name": "payments_rental_id_request_key_key",
+      "bytes": 4038656,
+      "definition": "CREATE UNIQUE INDEX payments_rental_id_request_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (rental_id, request_key)"
+    },
+    {
+      "name": "promocodes_code_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX promocodes_code_key ON benchmark_844229c2815e49fe820cba32ba0421ea.promocodes USING btree (code)"
+    },
+    {
+      "name": "promocodes_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX promocodes_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.promocodes USING btree (id)"
+    },
+    {
+      "name": "rental_services_pkey",
+      "bytes": 458752,
+      "definition": "CREATE UNIQUE INDEX rental_services_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.rental_services USING btree (rental_id, service_id)"
+    },
+    {
+      "name": "rentals_id_user_id_key",
+      "bytes": 5677056,
+      "definition": "CREATE UNIQUE INDEX rentals_id_user_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (id, user_id)"
+    },
+    {
+      "name": "rentals_id_vehicle_id_key",
+      "bytes": 5677056,
+      "definition": "CREATE UNIQUE INDEX rentals_id_vehicle_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (id, vehicle_id)"
+    },
+    {
+      "name": "rentals_pkey",
+      "bytes": 4276224,
+      "definition": "CREATE UNIQUE INDEX rentals_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (id)"
+    },
+    {
+      "name": "rentals_user_id_finish_key_key",
+      "bytes": 6299648,
+      "definition": "CREATE UNIQUE INDEX rentals_user_id_finish_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id, finish_key)"
+    },
+    {
+      "name": "rentals_user_id_start_key_key",
+      "bytes": 8609792,
+      "definition": "CREATE UNIQUE INDEX rentals_user_id_start_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id, start_key)"
+    },
+    {
+      "name": "schema_migrations_pkey",
+      "bytes": 8192,
+      "definition": "CREATE UNIQUE INDEX schema_migrations_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.schema_migrations USING btree (version)"
+    },
+    {
+      "name": "services_name_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX services_name_key ON benchmark_844229c2815e49fe820cba32ba0421ea.services USING btree (name)"
+    },
+    {
+      "name": "services_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX services_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.services USING btree (id)"
+    },
+    {
+      "name": "tariffs_name_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX tariffs_name_key ON benchmark_844229c2815e49fe820cba32ba0421ea.tariffs USING btree (name)"
+    },
+    {
+      "name": "tariffs_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX tariffs_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.tariffs USING btree (id)"
+    },
+    {
+      "name": "user_promocodes_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX user_promocodes_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.user_promocodes USING btree (user_id, promocode_id)"
+    },
+    {
+      "name": "user_promocodes_rental_id_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX user_promocodes_rental_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.user_promocodes USING btree (rental_id)"
+    },
+    {
+      "name": "users_email_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX users_email_key ON benchmark_844229c2815e49fe820cba32ba0421ea.users USING btree (email)"
+    },
+    {
+      "name": "users_phone_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX users_phone_key ON benchmark_844229c2815e49fe820cba32ba0421ea.users USING btree (phone)"
+    },
+    {
+      "name": "users_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX users_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.users USING btree (id)"
+    },
+    {
+      "name": "vehicles_license_plate_number_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX vehicles_license_plate_number_key ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (license_plate_number)"
+    },
+    {
+      "name": "vehicles_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX vehicles_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (id)"
+    },
+    {
+      "name": "vehicles_vin_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX vehicles_vin_key ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (vin)"
+    }
+  ],
+  "after_indexes": [
+    {
+      "name": "audit_log_pkey",
+      "bytes": 4513792,
+      "definition": "CREATE UNIQUE INDEX audit_log_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.audit_log USING btree (id)"
+    },
+    {
+      "name": "available_vehicles_id",
+      "bytes": 16384,
+      "definition": "CREATE INDEX available_vehicles_id ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (id) WHERE ((status = 'available'::text) AND ((fuel_level)::smallint >= 15))"
+    },
+    {
+      "name": "brands_name_normalized",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX brands_name_normalized ON benchmark_844229c2815e49fe820cba32ba0421ea.brands USING btree (lower(btrim(name)))"
+    },
+    {
+      "name": "brands_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX brands_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.brands USING btree (id)"
+    },
+    {
+      "name": "client_rentals_time",
+      "bytes": 4079616,
+      "definition": "CREATE INDEX client_rentals_time ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id, start_time DESC, id DESC)"
+    },
+    {
+      "name": "driving_licenses_driving_license_id_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX driving_licenses_driving_license_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.driving_licenses USING btree (driving_license_id)"
+    },
+    {
+      "name": "driving_licenses_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX driving_licenses_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.driving_licenses USING btree (id)"
+    },
+    {
+      "name": "driving_licenses_user_id_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX driving_licenses_user_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.driving_licenses USING btree (user_id)"
+    },
+    {
+      "name": "license_categories_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX license_categories_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.license_categories USING btree (license_id, category)"
+    },
+    {
+      "name": "maintenance_closed_by_close_key_key",
+      "bytes": 204800,
+      "definition": "CREATE UNIQUE INDEX maintenance_closed_by_close_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (closed_by, close_key)"
+    },
+    {
+      "name": "maintenance_opened_by_open_key_key",
+      "bytes": 40960,
+      "definition": "CREATE UNIQUE INDEX maintenance_opened_by_open_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (opened_by, open_key)"
+    },
+    {
+      "name": "maintenance_pkey",
+      "bytes": 106496,
+      "definition": "CREATE UNIQUE INDEX maintenance_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (id)"
+    },
+    {
+      "name": "maintenance_source_rental_id_key",
+      "bytes": 106496,
+      "definition": "CREATE UNIQUE INDEX maintenance_source_rental_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (source_rental_id)"
+    },
+    {
+      "name": "models_name_normalized",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX models_name_normalized ON benchmark_844229c2815e49fe820cba32ba0421ea.models USING btree (brand_id, lower(btrim(name)))"
+    },
+    {
+      "name": "models_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX models_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.models USING btree (id)"
+    },
+    {
+      "name": "monthly_revenue_month",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX monthly_revenue_month ON benchmark_844229c2815e49fe820cba32ba0421ea.mv_monthly_revenue USING btree (month)"
+    },
+    {
+      "name": "one_active_client",
+      "bytes": 819200,
+      "definition": "CREATE UNIQUE INDEX one_active_client ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id) WHERE (status = 'active'::text)"
+    },
+    {
+      "name": "one_active_vehicle",
+      "bytes": 802816,
+      "definition": "CREATE UNIQUE INDEX one_active_vehicle ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (vehicle_id) WHERE (status = 'active'::text)"
+    },
+    {
+      "name": "one_open_maintenance",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX one_open_maintenance ON benchmark_844229c2815e49fe820cba32ba0421ea.maintenance USING btree (vehicle_id) WHERE (closed_at IS NULL)"
+    },
+    {
+      "name": "one_successful_payment",
+      "bytes": 2252800,
+      "definition": "CREATE UNIQUE INDEX one_successful_payment ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (rental_id) WHERE (status = 'succeeded'::text)"
+    },
+    {
+      "name": "payment_simulator_config_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX payment_simulator_config_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.payment_simulator_config USING btree (singleton)"
+    },
+    {
+      "name": "payments_pkey",
+      "bytes": 2260992,
+      "definition": "CREATE UNIQUE INDEX payments_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (id)"
+    },
+    {
+      "name": "payments_rental_id_request_key_key",
+      "bytes": 4038656,
+      "definition": "CREATE UNIQUE INDEX payments_rental_id_request_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (rental_id, request_key)"
+    },
+    {
+      "name": "promocodes_code_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX promocodes_code_key ON benchmark_844229c2815e49fe820cba32ba0421ea.promocodes USING btree (code)"
+    },
+    {
+      "name": "promocodes_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX promocodes_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.promocodes USING btree (id)"
+    },
+    {
+      "name": "rental_services_pkey",
+      "bytes": 458752,
+      "definition": "CREATE UNIQUE INDEX rental_services_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.rental_services USING btree (rental_id, service_id)"
+    },
+    {
+      "name": "rentals_id_user_id_key",
+      "bytes": 5677056,
+      "definition": "CREATE UNIQUE INDEX rentals_id_user_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (id, user_id)"
+    },
+    {
+      "name": "rentals_id_vehicle_id_key",
+      "bytes": 5677056,
+      "definition": "CREATE UNIQUE INDEX rentals_id_vehicle_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (id, vehicle_id)"
+    },
+    {
+      "name": "rentals_pkey",
+      "bytes": 4276224,
+      "definition": "CREATE UNIQUE INDEX rentals_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (id)"
+    },
+    {
+      "name": "rentals_user_id_finish_key_key",
+      "bytes": 6299648,
+      "definition": "CREATE UNIQUE INDEX rentals_user_id_finish_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id, finish_key)"
+    },
+    {
+      "name": "rentals_user_id_start_key_key",
+      "bytes": 8609792,
+      "definition": "CREATE UNIQUE INDEX rentals_user_id_start_key_key ON benchmark_844229c2815e49fe820cba32ba0421ea.rentals USING btree (user_id, start_key)"
+    },
+    {
+      "name": "schema_migrations_pkey",
+      "bytes": 8192,
+      "definition": "CREATE UNIQUE INDEX schema_migrations_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.schema_migrations USING btree (version)"
+    },
+    {
+      "name": "services_name_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX services_name_key ON benchmark_844229c2815e49fe820cba32ba0421ea.services USING btree (name)"
+    },
+    {
+      "name": "services_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX services_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.services USING btree (id)"
+    },
+    {
+      "name": "successful_payments_time",
+      "bytes": 4071424,
+      "definition": "CREATE INDEX successful_payments_time ON benchmark_844229c2815e49fe820cba32ba0421ea.payments USING btree (attempted_at) INCLUDE (amount, rental_id) WHERE (status = 'succeeded'::text)"
+    },
+    {
+      "name": "tariffs_name_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX tariffs_name_key ON benchmark_844229c2815e49fe820cba32ba0421ea.tariffs USING btree (name)"
+    },
+    {
+      "name": "tariffs_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX tariffs_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.tariffs USING btree (id)"
+    },
+    {
+      "name": "user_promocodes_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX user_promocodes_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.user_promocodes USING btree (user_id, promocode_id)"
+    },
+    {
+      "name": "user_promocodes_rental_id_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX user_promocodes_rental_id_key ON benchmark_844229c2815e49fe820cba32ba0421ea.user_promocodes USING btree (rental_id)"
+    },
+    {
+      "name": "users_email_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX users_email_key ON benchmark_844229c2815e49fe820cba32ba0421ea.users USING btree (email)"
+    },
+    {
+      "name": "users_phone_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX users_phone_key ON benchmark_844229c2815e49fe820cba32ba0421ea.users USING btree (phone)"
+    },
+    {
+      "name": "users_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX users_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.users USING btree (id)"
+    },
+    {
+      "name": "vehicles_license_plate_number_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX vehicles_license_plate_number_key ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (license_plate_number)"
+    },
+    {
+      "name": "vehicles_pkey",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX vehicles_pkey ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (id)"
+    },
+    {
+      "name": "vehicles_vin_key",
+      "bytes": 16384,
+      "definition": "CREATE UNIQUE INDEX vehicles_vin_key ON benchmark_844229c2815e49fe820cba32ba0421ea.vehicles USING btree (vin)"
+    }
+  ]
+}

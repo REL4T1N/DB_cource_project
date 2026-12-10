@@ -1,6 +1,7 @@
 """Phase 2: reject historical installations without changing any deployment state."""
 from dataclasses import replace
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
@@ -15,12 +16,12 @@ import pytest
 
 from app.main import create_app
 import scripts.migrate as runner
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
 from schema_catalog import catalog
 from test_runtime import runtime
 from test_sql_baseline import empty_schema
 
 ROOT = Path(__file__).resolve().parents[1]
+HISTORICAL_VERSIONS = json.loads((ROOT / 'tests/reference_55_56/manifest.json').read_text())['required_versions']
 
 
 def snapshot(conn, schema, *, deployment=True):
@@ -61,13 +62,14 @@ def historical(empty_schema):
             GRANT SELECT(version) ON schema_migrations TO carsharing_api;''')
         with conn.cursor() as cursor:
             cursor.executemany('INSERT INTO schema_migrations(version) VALUES (%s)',
-                [(v,) for v in (*MIGRATIONS, *(v for v, _ in FUNCTION_UPDATES), '56_backend_roles.sql')])
+                [(v,) for v in HISTORICAL_VERSIONS])
     return empty_schema
 
 
 @pytest.mark.parametrize('state', [
     'populated', 'unpopulated', 'earlier', 'mixed', 'adopted', 'no_ledger',
     'lost_baseline', 'lost_acl',
+    'acl44', 'acl46', 'acl48', 'acl50', 'acl52', 'acl54',
 ])
 def test_setup_and_migrate_reject_history_without_writes(historical, runtime, monkeypatch, tmp_path, state):
     with psycopg.connect(options='', autocommit=True) as conn:
@@ -79,6 +81,14 @@ def test_setup_and_migrate_reject_history_without_writes(historical, runtime, mo
                 SELECT nextval(pg_get_serial_sequence('vehicles','id'))''')
         if state == 'earlier':
             conn.execute("DELETE FROM schema_migrations WHERE version IN ('55_retire_legacy_functions.sql','56_backend_roles.sql')")
+            conn.execute('ALTER TABLE users DROP CONSTRAINT orm_cutover_55')
+        if state.startswith('acl'):
+            boundary = int(state[3:])
+            retained = [v for v in HISTORICAL_VERSIONS if int(v[:2]) < boundary]
+            retained.append(f'{boundary}_backend_roles.sql')
+            conn.execute('DELETE FROM schema_migrations')
+            with conn.cursor() as cursor:
+                cursor.executemany('INSERT INTO schema_migrations(version) VALUES (%s)', [(v,) for v in retained])
             conn.execute('ALTER TABLE users DROP CONSTRAINT orm_cutover_55')
         if state in {'mixed', 'adopted', 'lost_baseline', 'lost_acl'}:
             conn.execute('''ALTER TABLE users ADD CONSTRAINT baseline_v1_installed CHECK (id IS NOT NULL);
@@ -121,7 +131,7 @@ def test_separate_clean_install_login_and_repeats_leave_old_schema_untouched(his
     """Ship/install with no legacy module, historical SQL or reference artifacts available."""
     for directory in ('scripts', 'app'):
         shutil.copytree(ROOT / directory, tmp_path / directory,
-                        ignore=shutil.ignore_patterns('legacy_schema.py', '__pycache__'))
+                        ignore=shutil.ignore_patterns('__pycache__'))
     for directory in ('baseline', 'permissions', 'migrations'):
         shutil.copytree(ROOT / 'sql' / directory, tmp_path / 'sql' / directory)
     name = 'phase2_clean_' + uuid4().hex

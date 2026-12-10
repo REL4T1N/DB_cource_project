@@ -1,11 +1,14 @@
 import argparse
 from datetime import datetime
 import re
-from db import SQL, run
+if __package__:
+    from .db import ANALYTICS, run
+else:
+    from db import ANALYTICS, run
 
 
 def report_sql(number):
-    sections = re.split(r"^-- Отчёт: (\d+)\s*$", (SQL / "06_analytics.sql").read_text(encoding="utf-8"), flags=re.M)
+    sections = re.split(r"^-- Отчёт: (\d+)\s*$", (ANALYTICS / "reports.sql").read_text(encoding="utf-8"), flags=re.M)
     return dict(zip(map(int, sections[1::2]), sections[2::2]))[number].strip().rstrip(";")
 
 

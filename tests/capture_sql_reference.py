@@ -14,15 +14,17 @@ from app.main import create_app
 from app.security import Tokens
 
 from scripts.manage_db import prepare_database
-from scripts.migrate import MIGRATIONS, FUNCTION_UPDATES
 import scripts.migrate as source_runner
+
+assert not hasattr(source_runner, 'BASELINE_VERSION'), 'Capture requires the pre-baseline image'
+MIGRATIONS = source_runner.MIGRATIONS
+FUNCTION_UPDATES = source_runner.FUNCTION_UPDATES
 
 sys.path.insert(0, '/work/tests')
 from schema_catalog import catalog
 
 target = Path('/work/tests/reference_55_56')
 target.mkdir(exist_ok=True)
-assert not hasattr(source_runner, 'BASELINE_VERSION'), 'Capture requires the pre-baseline image'
 schema = 'sql_reference_55'
 with psycopg.connect(autocommit=True) as conn:
     assert conn.info.dbname == 'carsharing_test' and conn.info.host == 'db'

@@ -1,6 +1,5 @@
 """Phase 5: ORM offers, real lock ordering, commit failures and Unicode."""
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from uuid import uuid4
 
 import psycopg
@@ -12,9 +11,8 @@ from app.promocodes import PromoRequest
 from app.offer_operations import Offers
 from app.offers import ServiceRequest
 from app.promocode_operations import Promocodes
-from app.transactions import make_session_factory
-from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from scripts.manage_db import prepare_database
+from baseline_setup import populated_baseline
 from test_administration import deployment, workspace
 from test_promocodes_api import assign, create, data
 from test_rentals_api import db, fleet, start
@@ -152,59 +150,28 @@ def test_preparation_start_and_replay_work_without_legacy_execution(fleet):
         event.remove(engine, 'before_cursor_execute', record)
 
 
-def test_upgrade_from_acl50_preserves_offers_assignments_and_history(deployment):
-    name = 'offers_upgrade_' + uuid4().hex
-    schema = sql.Identifier(name)
-    settings = replace(deployment, schema=name)
-    factory = make_session_factory(settings)
-    try:
-        with psycopg.connect(autocommit=True) as conn:
-            with conn.transaction():
-                conn.execute(sql.SQL('CREATE SCHEMA {} AUTHORIZATION {}; SET LOCAL ROLE {}; '
-                                     'SET LOCAL search_path={}').format(
-                    schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
-                conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
-                             'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
-                for filename in MIGRATIONS:
-                    if filename == "55_retire_legacy_functions.sql":
-                        break
-                    if filename == '51_offers_orm.sql':
-                        break
-                    conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (filename,))
-                for version, _ in FUNCTION_UPDATES:
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (version,))
-                conn.execute((ROOT / 'tests/control.sql').read_text(encoding='utf-8'))
-                actor = conn.execute("""INSERT INTO users(full_name,birth_date,phone,email,
-                    password_hash,role,verification_status) VALUES ('Upgrade admin','1990-01-01',
-                    '+79000000011','upgradeadmin@example.test','$argon2id$unused','admin',NULL)
-                    RETURNING id""").fetchone()[0]
-                conn.execute((ROOT / 'sql/50_backend_roles.sql').read_text(encoding='utf-8'))
-                conn.execute("INSERT INTO schema_migrations(version) VALUES ('50_backend_roles.sql')")
-            with psycopg.connect(**settings.connection_kwargs()) as old_backend:
-                promo = old_backend.execute(sql.SQL("SELECT card FROM {}.save_promocode(%s,NULL,"
-                    "'UPGRADE',100,now()-interval '1 day',now()+interval '1 day',true)").format(schema),
-                    (actor,)).fetchone()[0]
-                old_backend.execute(sql.SQL('SELECT * FROM {}.assign_promocode(%s,2,%s)').format(schema),
-                                    (actor, promo['id']))
+def test_populated_baseline_repeats_preserve_offers_assignments_and_history(deployment):
+    with populated_baseline(deployment) as (settings, conn, factory):
+        actor = conn.execute("""INSERT INTO users(full_name,birth_date,phone,email,password_hash,role,verification_status)
+            VALUES ('Admin','1990-01-01','+79000000011','admin@example.test','disabled','admin',NULL)
+            RETURNING id""").fetchone()[0]
+        offers, promos = Offers(factory), Promocodes(factory)
+        promo = promos.save(actor, PromoRequest.model_validate(data(code='PRESERVED', percent='100.00')))
+        promos.assign(actor, 2, promo['id'])
 
-            def snapshot():
-                return {table: conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY 1) FROM {}.{} t')
-                    .format(schema, sql.Identifier(table))).fetchone()[0]
+        def snapshot():
+            return {table: conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM {} t')
+                                        .format(sql.Identifier(table))).fetchone()[0]
                     for table in ('tariffs', 'services', 'promocodes', 'user_promocodes', 'rentals',
                                   'rental_services', 'payments', 'audit_log')}
 
-            before = snapshot()
-            for _ in range(3):
-                prepare_database(name, settings.password)
-                assert snapshot() == before
-            offers, promos = Offers(factory), Promocodes(factory)
-            created = offers.save(actor, 'services', ServiceRequest(name='After upgrade', price='0.00'))
-            assert created['price'] == 0
-            assert promos.card(actor, promo['id'])['percent'] == 100
-            with psycopg.connect(**settings.connection_kwargs()) as backend:
-                assert backend.execute('SELECT to_regprocedure(%s)', (name + '.assign_promocode(bigint,bigint,bigint)',)).fetchone()[0] is None
-    finally:
-        factory.kw['bind'].dispose()
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(schema))
+        before = snapshot()
+        for _ in range(3):
+            prepare_database(settings.schema, settings.password)
+            assert snapshot() == before
+        created = offers.save(actor, 'services', ServiceRequest(name='After repeat', price='0.00'))
+        assert created['price'] == 0
+        assert promos.card(actor, promo['id'])['percent'] == 100
+        with psycopg.connect(**settings.connection_kwargs()) as backend:
+            assert backend.execute('SELECT to_regprocedure(%s)',
+                (settings.schema + '.assign_promocode(bigint,bigint,bigint)',)).fetchone() == (None,)

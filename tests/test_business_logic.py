@@ -1,11 +1,9 @@
-from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from db import SQL, run
+from db import run
 from conftest import ROOT
-from migrate import migrate
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from migrate import BASELINE_VERSION, MIGRATIONS, migrate
 
 
 @pytest.mark.parametrize('change', ['kilometrage=59', 'kilometrage=-1'])
@@ -92,29 +90,26 @@ def test_failed_writes_do_not_leave_audit(check):
     """) == '0'
 
 
-def test_upgrade_repeat_migration_and_actor_scope(monkeypatch):
+def test_repeat_baseline_migration_preserves_data_and_actor_scope(monkeypatch):
     schema = 'business_test_' + uuid4().hex
     run(f'CREATE SCHEMA {schema};')
     try:
         monkeypatch.setenv('PGOPTIONS', f'-c search_path={schema}')
-        # Воспроизводим заполненную базу с уже применённой версией 07.
-        run('BEGIN; CREATE TABLE schema_migrations(version text PRIMARY KEY, '
-            'applied_at timestamptz NOT NULL DEFAULT current_timestamp);' +
-            '\n'.join((SQL / f).read_text() +
-                      f"\nINSERT INTO schema_migrations(version) VALUES ('{f}');"
-                      for f in MIGRATIONS[:4]) +
-            (ROOT / 'tests/control.sql').read_text() + 'COMMIT;')
-        history_sql = "SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM rentals r;"
+        migrate()
+        run((ROOT / 'tests/control.sql').read_text(encoding='utf-8'))
+        history_sql = 'SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM rentals r;'
         original_history = run(history_sql, tuples=True)
+        original_audit = run('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_log a;', tuples=True)
         migrate()
         migrate()
         assert run(history_sql, tuples=True) == original_history
-        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
-        assert run('SELECT count(*) FROM audit_log;', tuples=True).strip() == '0'
+        assert run('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_log a;', tuples=True) == original_audit
+        assert set(run('SELECT version FROM schema_migrations;', tuples=True).splitlines()) == {
+            BASELINE_VERSION, *(version for version, _ in MIGRATIONS)}
         assert run('SELECT count(*) FROM rentals;', tuples=True).strip() == '3'
         assert run("BEGIN; SET LOCAL app.actor_id='2'; UPDATE vehicles SET kilometrage=61; COMMIT;"
                    "BEGIN; UPDATE vehicles SET kilometrage=62; COMMIT;"
-                   "SELECT coalesce(actor_id::text,'NULL') FROM audit_log ORDER BY id;",
+                   "SELECT coalesce(actor_id::text,'NULL') FROM audit_log WHERE action='UPDATE' ORDER BY id;",
                    tuples=True).splitlines() == ['2', 'NULL']
     finally:
         run(f'DROP SCHEMA {schema} CASCADE;')

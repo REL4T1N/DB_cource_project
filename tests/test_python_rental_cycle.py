@@ -1,10 +1,8 @@
 """Phase 6: full HTTP lifecycle, deferred failures and populated-schema upgrade."""
-from dataclasses import replace
 from uuid import uuid4
 
 import psycopg
 from psycopg import sql
-from psycopg.rows import dict_row
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,9 +17,8 @@ from app.rental_schemas import RentalQuery
 from app.rental_start import run_start_rental
 from app.rentals import Rentals
 from app.maintenance_operations import run_open_maintenance, run_close_maintenance
-from app.transactions import make_session_factory
-from scripts.manage_db import OWNER, ROOT, prepare_database
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from scripts.manage_db import prepare_database
+from baseline_setup import populated_baseline
 from test_administration import deployment, workspace
 from test_finish_api import finish, revenue, state
 from test_maintenance_api import card, close_job, open_job
@@ -190,118 +187,80 @@ def test_maintenance_services_check_database_role(workspace, method):
     assert (error.value.status_code, error.value.code) == (403, 'FORBIDDEN')
 
 
-@pytest.mark.parametrize('previous_acl', ['52_backend_roles.sql', '54_backend_roles.sql'])
-def test_upgrade_preserves_sql_receipts_keys_and_history(deployment, previous_acl):
-    name = 'cycle_upgrade_' + uuid4().hex
-    schema = sql.Identifier(name)
-    settings = replace(deployment, schema=name)
-    factory = make_session_factory(settings)
-    start_key, finish_key, pay_key, auto_close_key, open_key, close_key = [uuid4() for _ in range(6)]
-    try:
-        with psycopg.connect(autocommit=True) as conn:
-            with conn.transaction():
-                conn.execute(sql.SQL('CREATE SCHEMA {} AUTHORIZATION {}; SET LOCAL ROLE {}; '
-                                     'SET LOCAL search_path={}').format(
-                    schema, sql.Identifier(OWNER), sql.Identifier(OWNER), schema))
-                conn.execute('CREATE TABLE schema_migrations(version text PRIMARY KEY, '
-                             'applied_at timestamptz NOT NULL DEFAULT current_timestamp)')
-                for filename in MIGRATIONS:
-                    boundary = ('53_operation_reads_orm.sql' if previous_acl == '52_backend_roles.sql'
-                                else '55_retire_legacy_functions.sql')
-                    if filename == boundary:
-                        break
-                    conn.execute((ROOT / 'sql' / filename).read_text(encoding='utf-8'))
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (filename,))
-                for version, _ in FUNCTION_UPDATES:
-                    conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (version,))
-                conn.execute((ROOT / 'tests/control.sql').read_text(encoding='utf-8'))
-                conn.execute(SETUP)
-                conn.execute("UPDATE users SET role='admin',verification_status=NULL WHERE id=1; "
-                             "UPDATE tariffs SET billing_mode='km'; UPDATE payment_simulator_config SET decline=true")
-                with conn.cursor(row_factory=dict_row) as cursor:
-                    started = cursor.execute('SELECT * FROM start_rental(2,1,1,ARRAY[]::bigint[],NULL,%s)',
-                                             (start_key,)).fetchone()
-                    trip_id = started['rental_id']
-                    returned = cursor.execute('SELECT * FROM finish_rental(2,%s,70,14::smallint,%s)',
-                                              (trip_id, finish_key)).fetchone()
-                    cursor.execute('UPDATE payment_simulator_config SET decline=false')
-                    paid = cursor.execute('SELECT * FROM retry_payment(2,%s,%s)', (trip_id, pay_key)).fetchone()
-                    auto_closed = cursor.execute('SELECT * FROM close_maintenance(1,%s,70,15::smallint,%s)',
-                        (returned['maintenance_id'], auto_close_key)).fetchone()
-                    opened = cursor.execute("SELECT * FROM open_maintenance(1,1,'inspection',%s)", (open_key,)).fetchone()
-                    closed = cursor.execute('SELECT * FROM close_maintenance(1,%s,80,15::smallint,%s)',
-                        (opened['maintenance_id'], close_key)).fetchone()
-                    cursor.execute('SELECT * FROM start_rental(2,1,1,ARRAY[]::bigint[],NULL,%s)', (uuid4(),))
-                conn.execute((ROOT / 'sql' / previous_acl).read_text(encoding='utf-8'))
-                conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (previous_acl,))
-            with psycopg.connect(**settings.connection_kwargs()) as old_backend:
-                if previous_acl == '52_backend_roles.sql':
-                    assert old_backend.execute(sql.SQL('SELECT total FROM {}.list_maintenance(1,NULL,NULL,NULL,20,0,\'id\')')
-                        .format(schema)).fetchone()[0] == 2
-                else:
-                    assert old_backend.execute(sql.SQL('SELECT count(*) FROM {}.maintenance')
-                        .format(schema)).fetchone()[0] == 2
+def test_repeated_baseline_preserves_receipts_keys_history_and_permissions(deployment):
+    with populated_baseline(deployment) as (settings, conn, factory):
+        name = settings.schema
+        schema = sql.Identifier(name)
+        start_key, finish_key, pay_key, auto_close_key, open_key, close_key = [uuid4() for _ in range(6)]
+        with conn.transaction():
+            conn.execute(SETUP)
+            conn.execute("UPDATE users SET role='admin',verification_status=NULL WHERE id=1; "
+                         "UPDATE tariffs SET billing_mode='km'; UPDATE payment_simulator_config SET decline=true")
+        started = run_start_rental(factory, 2, 1, 1, [], None, start_key)
+        trip_id = started['rental_id']
+        returned = run_finish_rental(factory, 2, trip_id, 70, 14, finish_key)
+        conn.execute('UPDATE payment_simulator_config SET decline=false')
+        paid = run_retry_payment(factory, 2, trip_id, pay_key)
+        auto_closed = run_close_maintenance(factory, 1, returned['maintenance_id'], 70, 15, auto_close_key)
+        opened = run_open_maintenance(factory, 1, 1, 'inspection', open_key)
+        closed = run_close_maintenance(factory, 1, opened['maintenance_id'], 80, 15, close_key)
+        run_start_rental(factory, 2, 1, 1, [], None, uuid4())
+        def snapshot():
+            return {table: conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM {}.{} t')
+                .format(schema, sql.Identifier(table))).fetchone()[0]
+                for table in ('users', 'driving_licenses', 'license_categories', 'brands', 'models',
+                              'tariffs', 'services', 'promocodes', 'vehicles', 'rentals',
+                              'rental_services', 'user_promocodes', 'payments', 'maintenance', 'audit_log')}
 
-            def snapshot():
-                return {table: conn.execute(sql.SQL('SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) FROM {}.{} t')
-                    .format(schema, sql.Identifier(table))).fetchone()[0]
-                    for table in ('users', 'driving_licenses', 'license_categories', 'brands', 'models',
-                                  'tariffs', 'services', 'promocodes', 'vehicles', 'rentals',
-                                  'rental_services', 'user_promocodes', 'payments', 'maintenance', 'audit_log')}
-
-            before = snapshot()
-            for _ in range(3):
-                prepare_database(name, settings.password)
-                assert snapshot() == before
-            assert run_start_rental(factory, 2, 1, 1, [], None, start_key) == started
-            assert run_finish_rental(factory, 2, trip_id, 70, 14, finish_key) == returned
-            assert run_retry_payment(factory, 2, trip_id, pay_key) == paid
-            assert run_close_maintenance(factory, 1, returned['maintenance_id'], 70, 15, auto_close_key) == auto_closed
-            assert run_open_maintenance(factory, 1, 1, 'inspection', open_key) == opened
-            assert run_close_maintenance(factory, 1, opened['maintenance_id'], 80, 15, close_key) == closed
+        before = snapshot()
+        for _ in range(3):
+            prepare_database(name, settings.password)
             assert snapshot() == before
-            # HTTP replays under the real restricted LOGIN preserve old SQL receipts.
-            tokens = Tokens(settings)
-            client_headers = {'Authorization': 'Bearer ' + tokens.issue(2)}
-            admin_headers = {'Authorization': 'Bearer ' + tokens.issue(1)}
-            commands = [
-                ('/rentals', client_headers, start_key,
-                 {'vehicle_id': 1, 'tariff_id': 1, 'service_ids': []}, 201, 'rental_id', trip_id),
-                (f'/rentals/{trip_id}/finish', client_headers, finish_key,
-                 {'end_km': 70, 'end_fuel': 14}, 200, 'rental_id', trip_id),
-                (f'/rentals/{trip_id}/payments', client_headers, pay_key,
-                 None, 201, 'payment_id', paid['payment_id']),
-                ('/maintenance', admin_headers, open_key,
-                 {'vehicle_id': 1, 'reason': 'inspection'}, 201, 'maintenance_id', opened['maintenance_id']),
-                (f"/maintenance/{opened['maintenance_id']}/close", admin_headers, close_key,
-                 {'end_km': 80, 'end_fuel': 15}, 200, 'maintenance_id', opened['maintenance_id']),
-            ]
-            with TestClient(create_app(settings)) as client:
-                assert client.get('/health').status_code == 200
-                for path, headers, key, payload, status, field, value in commands:
-                    response = client.post(path, headers={**headers, 'Idempotency-Key': str(key)},
-                                           **({'json': payload} if payload is not None else {}))
-                    assert response.status_code == status, response.text
-                    assert response.json()[field] == value
-                for number in range(1, 10):
-                    params = {} if number in (1, 3, 9) else {
-                        'from': '2025-01-01T00:00:00+03:00', 'to': '2100-01-01T00:00:00+03:00'}
-                    response = client.get(f'/reports/{number}', headers=admin_headers, params=params)
-                    assert response.status_code == 200 and response.json()['report_id'] == number
-            assert snapshot() == before
-            rentals, maintenance = Rentals(settings, factory), Maintenance(settings, factory)
-            assert rentals.history({'id': 2, 'role': 'client'}, RentalQuery())['total'] == 2
-            assert rentals.card({'id': 2, 'role': 'client'}, trip_id)['debt'] == 0
-            assert maintenance.list(1, MaintenanceQuery())['total'] == 2
-            assert maintenance.card(1, opened['maintenance_id'])['state'] == 'closed'
-            with psycopg.connect(**settings.connection_kwargs(), autocommit=True) as backend:
-                for view in ('v_rental_cards', 'v_rental_details', 'v_available_vehicle_catalog', 'v_maintenance_details'):
-                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                        backend.execute(sql.SQL('SELECT * FROM {}.{}').format(schema, sql.Identifier(view)))
-                assert backend.execute("SELECT count(*),bool_or(has_function_privilege(current_user,p.oid,'EXECUTE')) "
-                    "FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname IN "
-                    "('list_maintenance','get_maintenance_card')", (name,)).fetchone() == (0, None)
-    finally:
-        factory.kw['bind'].dispose()
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(schema))
+        assert run_start_rental(factory, 2, 1, 1, [], None, start_key) == started
+        assert run_finish_rental(factory, 2, trip_id, 70, 14, finish_key) == returned
+        assert run_retry_payment(factory, 2, trip_id, pay_key) == paid
+        assert run_close_maintenance(factory, 1, returned['maintenance_id'], 70, 15, auto_close_key) == auto_closed
+        assert run_open_maintenance(factory, 1, 1, 'inspection', open_key) == opened
+        assert run_close_maintenance(factory, 1, opened['maintenance_id'], 80, 15, close_key) == closed
+        assert snapshot() == before
+        # HTTP replays under the restricted LOGIN preserve baseline receipts.
+        tokens = Tokens(settings)
+        client_headers = {'Authorization': 'Bearer ' + tokens.issue(2)}
+        admin_headers = {'Authorization': 'Bearer ' + tokens.issue(1)}
+        commands = [
+            ('/rentals', client_headers, start_key,
+             {'vehicle_id': 1, 'tariff_id': 1, 'service_ids': []}, 201, 'rental_id', trip_id),
+            (f'/rentals/{trip_id}/finish', client_headers, finish_key,
+             {'end_km': 70, 'end_fuel': 14}, 200, 'rental_id', trip_id),
+            (f'/rentals/{trip_id}/payments', client_headers, pay_key,
+             None, 201, 'payment_id', paid['payment_id']),
+            ('/maintenance', admin_headers, open_key,
+             {'vehicle_id': 1, 'reason': 'inspection'}, 201, 'maintenance_id', opened['maintenance_id']),
+            (f"/maintenance/{opened['maintenance_id']}/close", admin_headers, close_key,
+             {'end_km': 80, 'end_fuel': 15}, 200, 'maintenance_id', opened['maintenance_id']),
+        ]
+        with TestClient(create_app(settings)) as client:
+            assert client.get('/health').status_code == 200
+            for path, headers, key, payload, status, field, value in commands:
+                response = client.post(path, headers={**headers, 'Idempotency-Key': str(key)},
+                                       **({'json': payload} if payload is not None else {}))
+                assert response.status_code == status, response.text
+                assert response.json()[field] == value
+            for number in range(1, 10):
+                params = {} if number in (1, 3, 9) else {
+                    'from': '2025-01-01T00:00:00+03:00', 'to': '2100-01-01T00:00:00+03:00'}
+                response = client.get(f'/reports/{number}', headers=admin_headers, params=params)
+                assert response.status_code == 200 and response.json()['report_id'] == number
+        assert snapshot() == before
+        rentals, maintenance = Rentals(settings, factory), Maintenance(settings, factory)
+        assert rentals.history({'id': 2, 'role': 'client'}, RentalQuery())['total'] == 2
+        assert rentals.card({'id': 2, 'role': 'client'}, trip_id)['debt'] == 0
+        assert maintenance.list(1, MaintenanceQuery())['total'] == 2
+        assert maintenance.card(1, opened['maintenance_id'])['state'] == 'closed'
+        with psycopg.connect(**settings.connection_kwargs(), autocommit=True) as backend:
+            for view in ('v_rental_cards', 'v_rental_details', 'v_available_vehicle_catalog', 'v_maintenance_details'):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    backend.execute(sql.SQL('SELECT * FROM {}.{}').format(schema, sql.Identifier(view)))
+            assert backend.execute("SELECT count(*),bool_or(has_function_privilege(current_user,p.oid,'EXECUTE')) "
+                "FROM pg_proc p WHERE pronamespace=%s::regnamespace AND proname IN "
+                "('list_maintenance','get_maintenance_card')", (name,)).fetchone() == (0, None)

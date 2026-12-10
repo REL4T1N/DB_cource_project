@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from db import run
 from import_vehicles import import_csv, checked_batch, CSVImportError, HEADER
 from migrate import migrate
-from scripts.legacy_schema import FUNCTION_UPDATES, MIGRATIONS
+from migrate import BASELINE_VERSION, MIGRATIONS
 from app.orm import Vehicle, Maintenance
 from scripts.orm_db import operator_session
 from test_administration import deployment, workspace
@@ -47,7 +47,8 @@ def test_import_commit_rollback_and_repeat_migration(tmp_path, monkeypatch):
         migrate()
         assert run("SELECT status FROM vehicles ORDER BY fuel_level;",tuples=True).splitlines()==["maintenance","available"]
         assert run("SELECT reason FROM maintenance;",tuples=True).strip()=="low_fuel"
-        assert run("SELECT count(*) FROM schema_migrations;",tuples=True).strip()==str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
+        assert set(run("SELECT version FROM schema_migrations;", tuples=True).splitlines()) == {
+            BASELINE_VERSION, *(version for version, _ in MIGRATIONS)}
     finally:
         run(f"DROP SCHEMA {schema} CASCADE;")
 

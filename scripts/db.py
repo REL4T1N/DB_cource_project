@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "sql"
 BASELINE = SQL / "baseline"
 PERMISSIONS = SQL / "permissions"
+ANALYTICS = SQL / "analytics"
 
 
 def run(statement, *, variables=None, data=None, tuples=False):

@@ -1,5 +1,7 @@
-"""Historical generator acceptance on fresh real PostgreSQL schemas."""
+"""Generator acceptance on installations created by the current baseline setup."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -17,29 +19,34 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from fastapi.testclient import TestClient
 
+from app.main import create_app
+from app.database import is_ready
+from app.security import Tokens
+import scripts.benchmark as timing
+from scripts.migrate import database_state, MigrationStateError
 from scripts.benchmark import benchmark
-from scripts.db import SQL, run
+from scripts.db import run
 from scripts.fixture_simulation import GENERATOR_VERSION, key
 from scripts.generate_data import EMPTY_MODELS, generate
-from scripts.legacy_schema import MIGRATIONS
+from scripts.manage_db import prepare_database
+from test_runtime import runtime
 from reports import report_sql
+from test_sql_rejection import snapshot
 
 
 @pytest.fixture
-def seed_space(monkeypatch):
+def seed_space(monkeypatch, runtime):
     schemas = []
     def create():
         name = 'seed_test_' + uuid4().hex
         schemas.append(name)
-        with psycopg.connect(autocommit=True) as conn:
-            conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(name)))
-            with conn.transaction():
-                conn.execute(sql.SQL('SET LOCAL search_path={}').format(sql.Identifier(name)))
-                for filename in MIGRATIONS:
-                    conn.execute((SQL / filename).read_text(encoding='utf-8'))
+        with monkeypatch.context() as setup:
+            setup.delenv('PGOPTIONS', raising=False)
+            prepare_database(name, runtime.password)
         monkeypatch.setenv('PGOPTIONS', f'-c search_path=pg_catalog,{name},pg_temp -c timezone=UTC')
-        return SimpleNamespace(schema=name)
+        return SimpleNamespace(schema=name, settings=replace(runtime, schema=name))
     try:
         yield create
     finally:
@@ -274,11 +281,107 @@ def test_real_cli_preserves_pgoptions_and_needs_no_api_settings(seed_space, entr
     assert fingerprints(ws) == before
 
 
-def test_benchmark_uses_python_load_generator_and_records_version(tmp_path):
+def test_benchmark_uses_python_load_generator_and_records_version(tmp_path, seed_space, monkeypatch):
+    ws = seed_space()
+    db(ws, "INSERT INTO brands(name) VALUES ('Preserved outside benchmark')")
+    options = os.environ['PGOPTIONS'] + ' -c role=postgres -c datestyle=ISO,DMY -c statement_timeout=20000'
+    monkeypatch.setenv('PGOPTIONS', options)
+    with psycopg.connect(autocommit=True) as conn:
+        original = snapshot(conn, ws.schema, deployment=False)
+    original_run = timing.run
+    stages = []
+
+    def observe(statement, **kwargs):
+        if 'FROM pg_stat_user_indexes' in statement:
+            with psycopg.connect(autocommit=True) as conn:
+                schema, role, timeout, dates = conn.execute("SELECT current_schema(),current_user,"
+                    "current_setting('statement_timeout'),current_setting('datestyle')").fetchone()
+                assert schema.startswith('benchmark_') and schema != ws.schema
+                assert (role, timeout, dates) == ('postgres', '20s', 'ISO, DMY')
+                assert conn.execute('SELECT version FROM schema_migrations').fetchall() == []
+                with pytest.raises(MigrationStateError):
+                    database_state(conn, schema)
+                settings = replace(ws.settings, schema=schema, user=conn.info.user, password=conn.info.password)
+                with TestClient(create_app(settings)) as client:
+                    assert client.get('/health').status_code == 503
+                stages.append(schema)
+        return original_run(statement, **kwargs)
+
+    monkeypatch.setattr(timing, 'run', observe)
     benchmark(tmp_path)
+    assert os.environ['PGOPTIONS'] == options
+    with psycopg.connect(autocommit=True) as conn:
+        assert snapshot(conn, ws.schema, deployment=False) == original
+        assert conn.execute('SELECT to_regnamespace(%s)', (stages[0],)).fetchone() == (None,)
     metadata = json.loads((tmp_path / 'metadata.json').read_text())
     assert metadata['generation']['version'] == GENERATOR_VERSION
     assert metadata['generation']['completed'] == 100000
     assert metadata['generation']['sql_statements'] < 50000
     assert metadata['generation']['seconds'] > 0
     assert len(list(tmp_path.glob('before_*.json'))) == len(list(tmp_path.glob('after_*.json'))) == 9
+    assert stages == [metadata['schema']] * 2
+    assert metadata['schema_source']['ready_installation'] is False
+    assert metadata['schema_source']['omitted_indexes'] == 'baseline/03_indexes.sql'
+    reading = {'available_vehicles_id', 'successful_payments_time', 'client_rentals_time'}
+    expected = {row[0] for row in original['catalog']['indexes']}
+    before = {row['name'] for row in metadata['before_indexes']}
+    after = {row['name'] for row in metadata['after_indexes']}
+    assert before == expected - reading
+    assert after == expected and after - before == reading
+    assert {'one_active_vehicle', 'one_active_client', 'one_successful_payment', 'one_open_maintenance'} <= before
+    for path in (*tmp_path.glob('before_*.json'), *tmp_path.glob('after_*.json')):
+        assert json.loads(path.read_text())[0]['Plan']
+    print(json.dumps({'benchmark_generation': metadata['generation'], 'artifacts': str(tmp_path)}))
+
+
+@pytest.mark.parametrize('cleanup_fails', [False, True])
+def test_benchmark_failure_restores_pgoptions_and_preserves_caller(tmp_path, seed_space, monkeypatch, cleanup_fails):
+    ws = seed_space()
+    options = os.environ['PGOPTIONS']
+    db(ws, "INSERT INTO brands(name) VALUES ('Untouched by failure')")
+    before = fingerprints(ws)
+    original_run = timing.run
+    created = []
+
+    def observe(statement, **kwargs):
+        if statement.startswith('CREATE SCHEMA '):
+            created.append(statement.split()[2].rstrip(';'))
+        if cleanup_fails and statement.startswith('DROP SCHEMA '):
+            raise RuntimeError('injected cleanup failure')
+        return original_run(statement, **kwargs)
+
+    def fail_generation(*args):
+        raise RuntimeError('injected generation failure')
+
+    monkeypatch.setattr(timing, 'run', observe)
+    monkeypatch.setattr(timing, 'generate', fail_generation)
+    try:
+        with pytest.raises(RuntimeError, match='injected'):
+            benchmark(tmp_path)
+        assert os.environ['PGOPTIONS'] == options
+        assert fingerprints(ws) == before
+        with psycopg.connect(autocommit=True) as conn:
+            remaining = conn.execute('SELECT to_regnamespace(%s)', (created[0],)).fetchone()[0]
+            assert (remaining is not None) == cleanup_fails
+    finally:
+        if cleanup_fails and created:
+            with psycopg.connect(autocommit=True) as conn:
+                conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(created[0])))
+
+
+def test_demo_reports_and_materialized_totals_are_available_through_api(seed_space):
+    ws = seed_space()
+    generate(1000, 42)
+    assert is_ready(ws.settings)
+    with TestClient(create_app(ws.settings)) as client:
+        headers = {'Authorization': 'Bearer ' + Tokens(ws.settings).issue(1)}
+        for number in range(1, 10):
+            params = {} if number in (1, 3, 9) else {
+                'from': '2025-01-01T00:00:00+03:00', 'to': '2026-01-01T00:00:00+03:00'}
+            response = client.get(f'/reports/{number}', params=params, headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.json()['report_id'] == number
+        result = client.get('/reports/4', headers=headers, params={
+            'from': '2025-01-01T00:00:00+03:00', 'to': '2026-01-01T00:00:00+03:00'})
+        assert sum(Decimal(row['revenue']) for row in result.json()['items']) == (
+            db(ws, 'SELECT sum(revenue) FROM mv_monthly_revenue')[0][0])
