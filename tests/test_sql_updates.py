@@ -284,13 +284,16 @@ def test_concurrent_setup_serializes_future_schema_and_acl(installed, release):
 
 @pytest.mark.parametrize('previous_acl', [False, True])
 def test_genuine_previous_baseline_upgrades_without_changing_original_times(empty_schema, release, previous_acl):
-    # Reproduce phase 2 directly from its immutable baseline and original ACL.
+    # Reproduce a baseline without the history migration, optionally with ACL.
     with psycopg.connect() as conn:
         for filename in runner.BASELINE_FILES:
             conn.execute(runner.read_sql(filename))
         conn.execute("INSERT INTO schema_migrations(version) VALUES ('baseline_v1')")
         if previous_acl:
-            conn.execute(runner.read_sql(runner.ACL_FILE))
+            # Only grant access to objects available before 0002_services_enabled.
+            acl = runner.read_sql(runner.ACL_FILE).replace('lock_services, ', '')
+            acl = acl.replace('(name,price,enabled)', '(name,price)')
+            conn.execute(acl)
             conn.execute(sql.SQL('ALTER TABLE users ADD CONSTRAINT {} CHECK(id IS NOT NULL)')
                          .format(sql.Identifier(runner.ACL_MARKER)))
             conn.execute("INSERT INTO schema_migrations(version) VALUES ('backend_acl_v1')")

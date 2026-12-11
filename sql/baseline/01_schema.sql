@@ -82,8 +82,7 @@ CREATE TABLE rentals (
             AND end_time>=start_time AND end_km>=start_km AND distance_km=end_km-start_km))
 );
 CREATE TABLE services (
-    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL UNIQUE, price money_rub NOT NULL,
-    enabled boolean NOT NULL DEFAULT true
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL UNIQUE, price money_rub NOT NULL
 );
 CREATE TABLE rental_services (
     rental_id bigint NOT NULL REFERENCES rentals ON DELETE RESTRICT ON UPDATE RESTRICT, service_id bigint NOT NULL REFERENCES services ON DELETE RESTRICT ON UPDATE RESTRICT,

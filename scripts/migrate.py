@@ -26,8 +26,11 @@ ACL_MARKER = 'backend_acl_v1_installed'
 HISTORY_VERSION = '0001_migration_history'
 HISTORY_MARKER = 'migration_history_v1_installed'
 # Append releases in order. Never edit a released baseline or migration.
-MIGRATIONS = ((HISTORY_VERSION, 'migrations/0001_migration_history.sql'),)
-BASELINE_DIGEST = '7037754ffa1642de836da3d3c8c9eb2c5b7f39a3d4ccd6e7dfaee990f17681f7'
+MIGRATIONS = (
+    (HISTORY_VERSION, 'migrations/0001_migration_history.sql'),
+    ('0002_services_enabled', 'migrations/0002_services_enabled.sql'),
+)
+BASELINE_DIGEST = 'ffa494963438533e7078adec2473591b03d3cacc258a5bf375cd6740642eb759'
 # Previous full ACL snapshots need only their immutable digest, not executable SQL.
 ACL_RELEASES = (('backend_acl_v1', 'bb414691ba15eeeeed461a384173fa2dc5fe358875a6cc715de5cda9056a7775'),)
 

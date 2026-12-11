@@ -38,8 +38,6 @@ CREATE VIEW lock_models AS
     SELECT id, category, true AS lock_only FROM models;
 CREATE VIEW lock_tariffs AS
     SELECT id, enabled, billing_mode, unit_rate, true AS lock_only FROM tariffs;
-CREATE VIEW lock_services AS
-    SELECT id, enabled, price, true AS lock_only FROM services;
 CREATE VIEW lock_promocodes AS
     SELECT id, code, enabled, percent, valid_from, valid_until, true AS lock_only FROM promocodes;
 
