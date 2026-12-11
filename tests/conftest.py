@@ -16,6 +16,25 @@ from reports import report_sql
 from migrate import BASELINE_FILES, MIGRATIONS, migrate
 
 
+def pytest_addoption(parser):
+    parser.addoption('--demo', action='store_true',
+                     help='Run the short demonstration of the nine core project scenarios')
+
+
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'demo: short demonstration of a core project scenario')
+
+
+def pytest_collection_modifyitems(config, items):
+    if not config.getoption('--demo'):
+        return
+    selected, deselected = [], []
+    for item in items:
+        (selected if item.get_closest_marker('demo') else deselected).append(item)
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = selected
+
+
 @pytest.fixture
 def check():
     """Каждая проверка создаёт отдельную схему внутри транзакции и в конце откатывает все изменения."""

@@ -100,6 +100,7 @@ def values(state):
     return {k: v for k, v in state.items() if k not in {'catalog', 'completion', 'schema_migrations'}}
 
 
+@pytest.mark.demo
 def test_populated_upgrade_replays_all_receipts_and_preserves_every_value(fleet, release):
     ws = fleet
     db(ws, """WITH promo AS (INSERT INTO promocodes(code,percent,valid_from,valid_until)

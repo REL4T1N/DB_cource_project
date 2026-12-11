@@ -1,4 +1,5 @@
 from reports import report_sql
+import pytest
 
 
 def test_all_reports_execute(check):
@@ -6,19 +7,23 @@ def test_all_reports_execute(check):
         check(report_sql(number)+";")
 
 
+@pytest.mark.demo
 def test_customer_without_trips(check):
     assert check(report_sql(3)+";") == "2|Второй"
 
 
+@pytest.mark.demo
 def test_revenue_by_month(check):
     assert check(report_sql(4)+";").splitlines() == ["2025-01-01|500.00","2025-02-01|600.00"]
 
 
+@pytest.mark.demo
 def test_dynamics_including_empty_month(check):
     assert check(report_sql(7)+";").splitlines() == [
         "2025-01-01|500.00||","2025-02-01|600.00|100.00|20.00","2025-03-01|0|-600.00|-100.00"]
 
 
+@pytest.mark.demo
 def test_materialized_refresh(check):
     assert check("REFRESH MATERIALIZED VIEW mv_monthly_revenue; SELECT sum(revenue) FROM mv_monthly_revenue;")=="1100.00"
 

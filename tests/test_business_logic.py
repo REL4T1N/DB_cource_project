@@ -6,6 +6,7 @@ from conftest import ROOT
 from migrate import BASELINE_VERSION, MIGRATIONS, migrate
 
 
+@pytest.mark.demo
 @pytest.mark.parametrize('change', ['kilometrage=59', 'kilometrage=-1'])
 def test_odometer_cannot_decrease(check, change):
     with pytest.raises(RuntimeError, match='odometer cannot decrease'):
@@ -18,12 +19,12 @@ def test_odometer_can_stay_or_increase(check):
 
 
 @pytest.mark.parametrize('statement', [
-    'UPDATE rentals SET price=0 WHERE id=1',
+    pytest.param('UPDATE rentals SET price=0 WHERE id=1', marks=pytest.mark.demo),
     "UPDATE rentals SET status='active' WHERE id=1",
     'UPDATE rentals SET price=price WHERE id=1',
     'UPDATE rentals SET end_time=start_time-interval \'1 second\' WHERE id=1',
     'UPDATE rentals SET end_km=NULL WHERE id=1',
-    'DELETE FROM rentals WHERE id=1',
+    pytest.param('DELETE FROM rentals WHERE id=1', marks=pytest.mark.demo),
 ])
 def test_completed_is_immutable(check, statement):
     with pytest.raises(RuntimeError, match='completed rental is immutable'):
@@ -39,6 +40,7 @@ FINISH = """UPDATE rentals SET status='completed',end_time=start_time,end_km=sta
     finish_payload='{"password_hash":"hidden"}' WHERE status='active';"""
 
 
+@pytest.mark.demo
 def test_active_can_finish_and_audits_are_redacted(check):
     result = check("SELECT set_config('app.actor_id','2',true) IS NOT NULL;" + ACTIVE + FINISH + """
         SELECT action,actor_id,old_row->>'status',new_row->>'status',
@@ -90,6 +92,7 @@ def test_failed_writes_do_not_leave_audit(check):
     """) == '0'
 
 
+@pytest.mark.demo
 def test_repeat_baseline_migration_preserves_data_and_actor_scope(monkeypatch):
     schema = 'business_test_' + uuid4().hex
     run(f'CREATE SCHEMA {schema};')

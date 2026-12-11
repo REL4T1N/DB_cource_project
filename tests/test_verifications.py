@@ -70,6 +70,7 @@ def state(ws):
             *[sql.Identifier(ws.settings.schema)] * 4)).fetchone()
 
 
+@pytest.mark.demo
 def test_submission_queue_card_and_approval_with_existing_token(workspace):
     ws = workspace
     number = "  " + document()["driving_license_id"] + "  "

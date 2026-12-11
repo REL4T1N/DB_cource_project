@@ -27,6 +27,7 @@ from test_rentals_api import db, fleet, start
 from rental_setup import SETUP
 
 
+@pytest.mark.demo
 def test_full_cycle_keeps_old_receipts_and_current_orm_history(fleet):
     ws = fleet
     assert ws.client.patch(f'/admin/tariffs/{ws.tariffs[1]}', headers=ws.headers,
@@ -113,6 +114,7 @@ def deferred_failure(ws, table, *, state='XX000', failures=3):
         state=sql.Literal(state), table=sql.Identifier(table)))
 
 
+@pytest.mark.demo
 @pytest.mark.parametrize('command', ['start', 'finish', 'pay', 'open', 'close'])
 def test_commit_failure_cancels_all_changes_and_same_key_can_retry(fleet, command):
     ws = fleet

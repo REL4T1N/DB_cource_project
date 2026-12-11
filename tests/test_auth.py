@@ -73,6 +73,7 @@ def auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.demo
 def test_registration_login_profile_normalization_and_hashes(client, auth_settings, caplog):
     data = payload(full_name="  Анна Петрова  ", email=f"  ANNA.{uuid4().hex}@EXAMPLE.TEST  ",
                    phone="+7 (999) 555-12-34", password="  Never trim this 123!  ")

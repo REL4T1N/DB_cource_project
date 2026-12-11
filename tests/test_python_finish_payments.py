@@ -243,6 +243,7 @@ def test_unexpected_unique_violation_propagates_without_transaction_retry(rental
     assert action(factory, trip, key)['status'] == ('completed' if action is finish else 'succeeded')
 
 
+@pytest.mark.demo
 def test_late_maintenance_failure_rolls_back_return_payment_car_audit_and_key(rental_database):
     factory, settings = rental_database
     trip = start(factory, settings)
