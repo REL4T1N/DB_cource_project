@@ -20,6 +20,7 @@ def test_constraints(check,bad_sql):
         check(bad_sql+";", triggers=False)
 
 
+@pytest.mark.demo
 def test_no_two_active_rentals(check):
     statement = """INSERT INTO rentals(user_id,vehicle_id,tariff_id,start_time,status,start_km,start_fuel,
         billing_mode,unit_rate,start_key,start_payload) VALUES(1,1,1,now(),'active',60,50,'minute',10,gen_random_uuid(),'{}');"""

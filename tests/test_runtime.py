@@ -37,6 +37,7 @@ def runtime():
                 conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
+@pytest.mark.demo
 def test_swagger_and_ready_health_use_backend_login(runtime):
     with TestClient(create_app(runtime)) as client:
         assert client.get("/docs").status_code == 200

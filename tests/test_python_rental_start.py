@@ -172,7 +172,7 @@ def test_late_sql_failure_rolls_back_everything_and_key_can_retry(rental_databas
     assert call(factory, key)['status'] == 'active'
 
 
-@pytest.mark.parametrize('same_client', [False, True])
+@pytest.mark.parametrize('same_client', [pytest.param(False, marks=pytest.mark.demo), True])
 def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_database, same_client):
     factory, settings = rental_database
     execute(settings, """UPDATE users SET verification_status='verified' WHERE id=1;

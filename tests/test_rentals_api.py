@@ -111,6 +111,7 @@ def test_catalog_start_history_card_and_normalized_replay(fleet):
     assert db(ws, "SELECT DISTINCT actor_id FROM audit_log WHERE entity='rentals'") == [(ws.regular_id,)]
 
 
+@pytest.mark.demo
 def test_owner_scope_role_and_fresh_eligibility(fleet):
     ws = fleet
     other = account_data()

@@ -109,7 +109,8 @@ def test_bom_boundaries_normalization_and_unordered_returning(imported, tmp_path
 @pytest.mark.parametrize('field,value', [
     ('model_id', 'not-an-id'), ('model_id', '9223372036854775808'), ('model_id', '9999'),
     ('manufacture_year', '2020.0'), ('manufacture_year', '1885'), ('manufacture_year', '2026'),
-    ('manufacture_year', '32768'), ('fuel_level', '-1'), ('fuel_level', '101'),
+    ('manufacture_year', '32768'), ('fuel_level', '-1'),
+    pytest.param('fuel_level', '101', marks=pytest.mark.demo),
     ('fuel_level', '32768'), ('fuel_level', 'bad'), ('kilometrage', '-1'),
     ('kilometrage', '2147483648'), ('vin', 'invalid'), ('plate', '  '), ('fuel_type', '  '),
     ('commissioned_at', 'invalid+00:00'),
@@ -159,6 +160,7 @@ def test_diagnostic_probe_does_not_leave_prefix_vehicles_jobs_or_audit(imported)
         assert counts() == before
 
 
+@pytest.mark.demo
 def test_success_uses_grouped_writes_and_one_commit(imported, tmp_path):
     ws = imported
     statements, commits, visible = [], [], []
@@ -212,6 +214,7 @@ def test_late_sql_failure_rolls_back_jobs_and_sql_audit(imported, tmp_path, poin
     assert snapshot(ws) == before
 
 
+@pytest.mark.demo
 def test_commit_failure_rolls_back_entire_file_and_retry_has_no_extra_audit(imported, tmp_path):
     ws = imported
     db(ws, """CREATE FUNCTION fail_import_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN

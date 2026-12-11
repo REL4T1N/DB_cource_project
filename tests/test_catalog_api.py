@@ -30,6 +30,7 @@ def snapshot(ws):
         (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_log a)''')
 
 
+@pytest.mark.demo
 def test_full_crud_and_committed_results(workspace):
     ws = workspace
     brand = create(ws, 'brands', name='  Lada  ')
@@ -52,6 +53,7 @@ def test_full_crud_and_committed_results(workspace):
         assert ws.client.delete(f'/admin/{collection}/{card["id"]}', headers=ws.headers).status_code == 404
 
 
+@pytest.mark.demo
 def test_duplicates_references_and_restrict_deletion(fleet):
     ws = fleet
     other = create(ws, 'brands', name='Other')
@@ -136,7 +138,8 @@ def test_every_route_checks_authentication_and_current_role(workspace, collectio
 
 
 @pytest.mark.parametrize('collection,body', [
-    ('brands', {}), ('brands', {'name': ''}), ('brands', {'name': '   '}), ('brands', {'name': None}),
+    ('brands', {}), ('brands', {'name': ''}),
+    pytest.param('brands', {'name': '   '}, marks=pytest.mark.demo), ('brands', {'name': None}),
     ('brands', {'name': 1}), ('brands', {'name': 'x\x00y'}), ('brands', {'name': 'X', 'id': 1}),
     ('models', {}), ('models', {'brand_id': None}), ('models', {'category': None}),
     ('models', {'name': None}), ('models', {'brand_id': True}), ('models', {'brand_id': 1.0}),

@@ -92,6 +92,7 @@ def test_low_fuel_vehicle_has_one_job_until_refuel_and_close(garage, fuel):
     assert db(ws, 'SELECT count(*) FROM maintenance') == [(1,)]
 
 
+@pytest.mark.demo
 def test_unused_vehicle_full_crud_and_audit(garage):
     ws = garage
     model = catalog_create(ws, 'models', brand_id=ws.brand, name='New', category='C')
@@ -114,6 +115,7 @@ def test_unused_vehicle_full_crud_and_audit(garage):
     assert audit[-1][2]['model_id'] == model['id'] and audit[-1][3] is None
 
 
+@pytest.mark.demo
 def test_filters_all_sorts_and_second_page(garage):
     ws = garage
     other_brand = catalog_create(ws, 'brands', name='Other')
@@ -141,6 +143,7 @@ def test_filters_all_sorts_and_second_page(garage):
         'items': [], 'limit': 20, 'offset': 99, 'total': 3}
 
 
+@pytest.mark.demo
 def test_duplicate_plate_vin_and_missing_model_do_not_change_rows(garage):
     ws = garage
     car = create_vehicle(ws, license_plate_number='PLATE', vin='XTA12345678901234')
@@ -159,7 +162,9 @@ def test_duplicate_plate_vin_and_missing_model_do_not_change_rows(garage):
     assert state(ws) == before
 
 
-@pytest.mark.parametrize('used_by', ['active', 'completed', 'open_job', 'closed_job'])
+@pytest.mark.parametrize('used_by', [
+    'active', pytest.param('completed', marks=pytest.mark.demo), 'open_job', 'closed_job',
+])
 def test_history_blocks_model_change_and_deletion(garage, used_by):
     ws = garage
     car = create_vehicle(ws, fuel_level=14 if 'job' in used_by else 15)
