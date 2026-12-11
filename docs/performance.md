@@ -26,8 +26,8 @@ EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) используют одинаковы�
 | История клиента | client_id=2, 2025–2030, LIMIT 50 |
 
 Сохранены [metadata](performance_sql/metadata.json) и 18 полных [JSON-планов](performance_sql/).
-Индексы after: available_vehicles_id, successful_payments_time,
-client_rentals_time.
+Индексы after: `available_vehicles_id`, `successful_payments_time`,
+`client_rentals_time`.
 
 ## Основные затраты и преимущества индексов
 
