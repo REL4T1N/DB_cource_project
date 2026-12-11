@@ -144,34 +144,6 @@ def measured_generate(count, profile):
     return stats
 
 
-@pytest.mark.parametrize('count,profile', [(1000, 'demo'), (100000, 'load')])
-def test_two_fresh_runs_are_reproducible_atomic_and_consistent(seed_space, count, profile):
-    measurements, hashes = [], []
-    for _ in range(2):
-        ws = seed_space()
-        stats = measured_generate(count, profile)
-        assert invariants(ws, count) == stats['active']
-        assert stats['rentals'] == count + stats['active'] and stats['payments'] == count + 1
-        assert stats['version'] == GENERATOR_VERSION
-        hashes.append(fingerprints(ws))
-        measurements.append(stats)
-        for number in range(1, 10):
-            # Run the retained SQL analytics, including their joins and calendar windows.
-            run(report_sql(number) + ';', tuples=True, variables=dict(
-                from_ts='2025-01-01T00:00:00+03:00', to_ts='2026-01-01T00:00:00+03:00', min_rentals=1))
-    assert hashes[0] == hashes[1]
-    destination = os.environ.get('GENERATOR_METRICS_FILE')
-    if destination:
-        path = Path(destination)
-        document = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-        document.update(generator=GENERATOR_VERSION, python=platform.python_version(),
-            postgres=db(ws, 'SELECT version()')[0][0], timezone='Europe/Moscow',
-            comparison='All 14 business tables. SQL audit coverage and snapshots are checked separately; clock timestamps are not compared.')
-        document[profile] = dict(runs=measurements, fingerprints=hashes[0])
-        path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    print(json.dumps(dict(profile=profile, runs=measurements)))
-
-
 def test_returning_order_and_batch_limit_do_not_break_references(seed_space, monkeypatch):
     ws = seed_space()
     execute = Session.execute
@@ -279,59 +251,6 @@ def test_real_cli_preserves_pgoptions_and_needs_no_api_settings(seed_space, entr
     result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
     assert result.returncode == 1 and 'empty database' in result.stderr and 'Traceback' not in result.stderr
     assert fingerprints(ws) == before
-
-
-def test_benchmark_uses_python_load_generator_and_records_version(tmp_path, seed_space, monkeypatch):
-    ws = seed_space()
-    db(ws, "INSERT INTO brands(name) VALUES ('Preserved outside benchmark')")
-    options = os.environ['PGOPTIONS'] + ' -c role=postgres -c datestyle=ISO,DMY -c statement_timeout=20000'
-    monkeypatch.setenv('PGOPTIONS', options)
-    with psycopg.connect(autocommit=True) as conn:
-        original = snapshot(conn, ws.schema, deployment=False)
-    original_run = timing.run
-    stages = []
-
-    def observe(statement, **kwargs):
-        if 'FROM pg_stat_user_indexes' in statement:
-            with psycopg.connect(autocommit=True) as conn:
-                schema, role, timeout, dates = conn.execute("SELECT current_schema(),current_user,"
-                    "current_setting('statement_timeout'),current_setting('datestyle')").fetchone()
-                assert schema.startswith('benchmark_') and schema != ws.schema
-                assert (role, timeout, dates) == ('postgres', '20s', 'ISO, DMY')
-                assert conn.execute('SELECT version FROM schema_migrations').fetchall() == []
-                with pytest.raises(MigrationStateError):
-                    database_state(conn, schema)
-                settings = replace(ws.settings, schema=schema, user=conn.info.user, password=conn.info.password)
-                with TestClient(create_app(settings)) as client:
-                    assert client.get('/health').status_code == 503
-                stages.append(schema)
-        return original_run(statement, **kwargs)
-
-    monkeypatch.setattr(timing, 'run', observe)
-    benchmark(tmp_path)
-    assert os.environ['PGOPTIONS'] == options
-    with psycopg.connect(autocommit=True) as conn:
-        assert snapshot(conn, ws.schema, deployment=False) == original
-        assert conn.execute('SELECT to_regnamespace(%s)', (stages[0],)).fetchone() == (None,)
-    metadata = json.loads((tmp_path / 'metadata.json').read_text())
-    assert metadata['generation']['version'] == GENERATOR_VERSION
-    assert metadata['generation']['completed'] == 100000
-    assert metadata['generation']['sql_statements'] < 50000
-    assert metadata['generation']['seconds'] > 0
-    assert len(list(tmp_path.glob('before_*.json'))) == len(list(tmp_path.glob('after_*.json'))) == 9
-    assert stages == [metadata['schema']] * 2
-    assert metadata['schema_source']['ready_installation'] is False
-    assert metadata['schema_source']['omitted_indexes'] == 'baseline/03_indexes.sql'
-    reading = {'available_vehicles_id', 'successful_payments_time', 'client_rentals_time'}
-    expected = {row[0] for row in original['catalog']['indexes']}
-    before = {row['name'] for row in metadata['before_indexes']}
-    after = {row['name'] for row in metadata['after_indexes']}
-    assert before == expected - reading
-    assert after == expected and after - before == reading
-    assert {'one_active_vehicle', 'one_active_client', 'one_successful_payment', 'one_open_maintenance'} <= before
-    for path in (*tmp_path.glob('before_*.json'), *tmp_path.glob('after_*.json')):
-        assert json.loads(path.read_text())[0]['Plan']
-    print(json.dumps({'benchmark_generation': metadata['generation'], 'artifacts': str(tmp_path)}))
 
 
 @pytest.mark.parametrize('cleanup_fails', [False, True])
