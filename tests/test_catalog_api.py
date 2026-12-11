@@ -182,7 +182,7 @@ def test_first_rental_and_model_change_serialize_on_model(fleet, first, field):
     other = create(ws, 'brands', name='Other')
     value = other['id'] if field == 'brand_id' else 'C'
     calls = {'start': lambda: start(ws), 'edit': lambda: patch(ws, 'models', ws.model, **{field: value})}
-    functions = {'start': 'lock_models', 'edit': 'save_model'}
+    functions = {'start': 'lock_models', 'edit': 'models'}
     second = 'edit' if first == 'start' else 'start'
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=2) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.models WHERE id=%s FOR UPDATE').format(
@@ -233,42 +233,13 @@ def test_repeat_migrations_restrict_writes_and_secure_function_search_path(fleet
     assert snapshot(ws) == before
     assert patch(ws, 'models', ws.model, name='After ACL').status_code == 200
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for command in ("INSERT INTO brands(name) VALUES ('Forbidden')", "UPDATE models SET category='C'", 'DELETE FROM models'):
+        for command in ("UPDATE users SET role='admin'", 'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)
-        calls = [('save_brand', (ws.regular_id, None, 'X')),
-                 ('save_model', (ws.regular_id, ws.model, None, 'X', None)),
-                 ('get_catalog_entry', (ws.regular_id, 'models', ws.model)),
-                 ('delete_catalog_entry', (ws.regular_id, 'models', ws.model)),
-                 ('list_catalog', (ws.regular_id, 'brands', None, None, None, 20, 0, 'id'))]
-        privileges = conn.execute('''SELECT p.proname,has_function_privilege('public',p.oid,'EXECUTE'),
-            p.prosecdef,p.proconfig FROM pg_proc p WHERE p.pronamespace=%s::regnamespace
-            AND p.proname=ANY(%s)''', (ws.settings.schema, [name for name, _ in calls])).fetchall()
-        assert len(privileges) == 5
-        assert all(not public and definer and 'pg_temp' in config[0] for _, public, definer, config in privileges)
-        conn.execute('CREATE TEMP TABLE users(id bigint,role text)')
-        conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (ws.regular_id,))
-        conn.execute('SET search_path=pg_temp,public')
-        for name, args in calls:
-            statement = sql.SQL('SELECT * FROM {}.{}({})').format(sql.Identifier(ws.settings.schema), sql.Identifier(name),
-                sql.SQL(',').join(sql.Placeholder() for _ in args))
-            with pytest.raises(psycopg.errors.RaiseException, match='FORBIDDEN'):
-                conn.execute(statement, args)
-        invalid = [('save_brand', (ws.admin_id, None, '  '), 'INVALID_RESOURCE'),
-                   ('save_model', (ws.admin_id, None, ws.brand, 'X', None), 'INVALID_RESOURCE'),
-                   ('save_model', (ws.admin_id, ws.model, None, None, None), 'INVALID_RESOURCE'),
-                   ('save_model', (ws.admin_id, ws.model, None, None, 'b'), 'INVALID_RESOURCE'),
-                   ('get_catalog_entry', (ws.admin_id, 'users', 1), 'INVALID_RESOURCE'),
-                   ('delete_catalog_entry', (ws.admin_id, 'users', 1), 'INVALID_RESOURCE'),
-                   ('list_catalog', (ws.admin_id, 'users', None, None, None, 20, 0, 'id'), 'INVALID_QUERY'),
-                   ('list_catalog', (ws.admin_id, 'brands', None, None, None, 101, 0, 'id'), 'INVALID_QUERY'),
-                   ('list_catalog', (ws.admin_id, 'models', None, None, None, 20, -1, 'id'), 'INVALID_QUERY'),
-                   ('list_catalog', (ws.admin_id, 'models', None, None, None, 20, 0, 'role'), 'INVALID_QUERY')]
-        for name, args, code in invalid:
-            statement = sql.SQL('SELECT * FROM {}.{}({})').format(sql.Identifier(ws.settings.schema), sql.Identifier(name),
-                sql.SQL(',').join(sql.Placeholder() for _ in args))
-            with pytest.raises(psycopg.errors.RaiseException, match=code):
-                conn.execute(statement, args)
+        names = ['save_brand', 'save_model', 'get_catalog_entry', 'delete_catalog_entry', 'list_catalog']
+        assert conn.execute('SELECT count(*) FROM pg_proc WHERE pronamespace=%s::regnamespace '
+                            'AND proname=ANY(%s)', (ws.settings.schema, names)).fetchone() == (0,)
+
 
 
 @pytest.mark.parametrize('collection', ['brands', 'models'])
@@ -278,7 +249,7 @@ def test_actor_is_checked_again_after_waiting_for_catalog_row(workspace, collect
     brand = create(ws, 'brands', name='Parent')
     card = brand if collection == 'brands' else create(ws, 'models', brand_id=brand['id'], name='Model', category='B')
     before = snapshot(ws)
-    function = 'delete_catalog_entry' if action == 'delete' else ('save_brand' if collection == 'brands' else 'save_model')
+    function = collection
     with psycopg.connect() as blocker, ThreadPoolExecutor(max_workers=1) as pool:
         blocker.execute(sql.SQL('SELECT id FROM {}.{} WHERE id=%s FOR UPDATE').format(
             sql.Identifier(ws.settings.schema), sql.Identifier(collection)), (card['id'],))

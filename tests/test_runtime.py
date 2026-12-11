@@ -14,6 +14,7 @@ import pytest
 from app.config import ConfigurationError, Settings
 from app.main import create_app
 from scripts.manage_db import BACKEND, OWNER, prepare_database, seed_demo
+from scripts.migrate import ACL_VERSION, BASELINE_VERSION
 
 
 @pytest.fixture(scope="module")
@@ -62,14 +63,15 @@ def test_unavailable_database_or_schema_is_sanitized_503(runtime, override, capl
     assert runtime.jwt_secret not in response.text + caplog.text
 
 
-def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime):
+@pytest.mark.parametrize('version', [BASELINE_VERSION, ACL_VERSION])
+def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime, version):
     table = sql.Identifier(runtime.schema, "schema_migrations")
     with psycopg.connect(autocommit=True) as admin, TestClient(create_app(runtime)) as client:
-        admin.execute(sql.SQL("DELETE FROM {} WHERE version='11_indexes.sql'").format(table))
+        admin.execute(sql.SQL("DELETE FROM {} WHERE version=%s").format(table), (version,))
         try:
             assert client.get("/health").status_code == 503
         finally:
-            admin.execute(sql.SQL("INSERT INTO {} (version) VALUES ('11_indexes.sql')").format(table))
+            admin.execute(sql.SQL("INSERT INTO {} (version) VALUES (%s)").format(table), (version,))
         admin.execute(sql.SQL("REVOKE SELECT (version) ON {} FROM carsharing_api").format(table))
         try:
             assert client.get("/health").status_code == 503
@@ -78,7 +80,7 @@ def test_missing_migration_and_revoked_readiness_acl_are_not_ready(runtime):
         assert client.get("/health").status_code == 200
 
 
-def test_runtime_role_owns_nothing_and_cannot_write_or_read_secrets(runtime):
+def test_runtime_role_owns_nothing_and_cannot_escalate_or_write_audit(runtime):
     with psycopg.connect(**runtime.connection_kwargs(), autocommit=True) as conn:
         assert conn.execute("""SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls
             FROM pg_roles WHERE rolname=current_user""").fetchone() == (False,) * 5
@@ -90,16 +92,19 @@ def test_runtime_role_owns_nothing_and_cannot_write_or_read_secrets(runtime):
             (runtime.schema,)).fetchone()[0]
         legacy = conn.execute("""SELECT count(*), bool_or(has_function_privilege(current_user,p.oid,'EXECUTE'))
             FROM pg_proc p WHERE pronamespace=%s::regnamespace
-              AND proname IN ('start_rental','finish_rental','retry_payment','open_maintenance','close_maintenance')""",
+              AND proname IN ('start_rental','finish_rental','retry_payment','open_maintenance','close_maintenance','set_client_block')""",
             (runtime.schema,)).fetchone()
-        assert legacy == (5, False)
+        assert legacy == (0, None)
         commands = [
-            "SELECT password_hash FROM users",
-            "UPDATE users SET role='admin'", "UPDATE vehicles SET vin='forbidden'",
+            "INSERT INTO users(full_name,birth_date,phone,email,password_hash,role) "
+            "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','admin')",
+            "INSERT INTO users(full_name,birth_date,phone,email,password_hash,verification_status) "
+            "VALUES ('forged','1990-01-01','+79001112233','forged@example.test','forged','verified')",
+            "UPDATE users SET role='admin'", "UPDATE vehicles SET commissioned_at=now()",
             "DELETE FROM rentals", "DELETE FROM payments", "DELETE FROM maintenance",
             "INSERT INTO audit_log DEFAULT VALUES", "DELETE FROM audit_log",
             "UPDATE lock_users SET role='admin'", "UPDATE payment_simulator_config SET decline=true",
-            "INSERT INTO brands(name) VALUES ('Forbidden')",
+            "DELETE FROM users",
             "SELECT applied_at FROM schema_migrations",
             "CREATE TABLE forbidden(id integer)", "SET ROLE carsharing_owner",
         ]

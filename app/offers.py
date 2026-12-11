@@ -3,9 +3,7 @@ from typing import Annotated, Literal
 import re
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BeforeValidator, Field, model_validator, field_validator
-from psycopg.types.json import Jsonb
 from app.catalog_schemas import Name
-from app.database import call_function
 from app.dependencies import admin_user
 from app.rental_schemas import Money, Page, Service, Tariff
 from app.schemas import Input, PageQuery, PositiveId, NoQuery, Error, ValidationErrorResponse
@@ -70,7 +68,7 @@ class AdminTariff(Tariff):
 
 router = APIRouter(prefix='/admin',tags=['Tariffs and services'])
 def settings(request: Request):
-    return request.app.state.accounts.settings
+    return request.app.state.offers
 Admin = Annotated[dict,Depends(admin_user)]
 Config = Annotated[object,Depends(settings)]
 Empty = Annotated[NoQuery,Query()]
@@ -78,12 +76,12 @@ errors={code:{'model':Error} for code in (401,403,404,409,500,503)}
 errors[422]={'model':ValidationErrorResponse | Error}
 
 def operation(config,user,collection,action,entry_id=None,body=None):
-    payload = body.model_dump(mode='json',exclude_unset=True) if body else None
-    return call_function(config,'offer_operation',(user['id'],collection,action,entry_id,Jsonb(payload)))['card']
+    if action == 'save':
+        return config.save(user['id'],collection,body,entry_id)
+    return config.card(user['id'],collection,entry_id,remove=action == 'delete')
 
 def page(config,user,collection,query):
-    row=call_function(config,'list_offers',(user['id'],collection,query.name,query.enabled,query.limit,query.offset,query.sort))
-    return {**row,'limit':query.limit,'offset':query.offset}
+    return config.page(user['id'],collection,query)
 
 @router.post('/tariffs',status_code=201,response_model=AdminTariff,responses=errors)
 def create_tariff(user: Admin,config: Config,body: TariffRequest,query: Empty):

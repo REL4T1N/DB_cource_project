@@ -1,6 +1,7 @@
-"""Maintenance uses checked read functions and the transactional Python operations."""
+"""Administrative ORM reads and transactional maintenance operations."""
 from app.maintenance_operations import run_open_maintenance, run_close_maintenance
-from app.database import call_function
+from app import maintenance_queries
+from app.transactions import run_operation
 
 
 class Maintenance:
@@ -9,12 +10,10 @@ class Maintenance:
         self.settings = settings
 
     def list(self, actor_id, query):
-        result = call_function(self.settings, 'list_maintenance', (
-            actor_id, query.state, query.vehicle_id, query.origin, query.limit, query.offset, query.sort))
-        return {**result, 'limit': query.limit, 'offset': query.offset}
+        return run_operation(self.session_factory, actor_id, 'maintenance_reads', maintenance_queries.listing, query)
 
     def card(self, actor_id, maintenance_id):
-        return call_function(self.settings, 'get_maintenance_card', (actor_id, maintenance_id))['card']
+        return run_operation(self.session_factory, actor_id, 'maintenance_reads', maintenance_queries.card, maintenance_id)
 
     def open(self, actor_id, body, key):
         result = run_open_maintenance(self.session_factory, actor_id, body.vehicle_id, body.reason, key)

@@ -5,7 +5,7 @@ underlying Python-compatible SQL types; domain checks remain owned by PostgreSQL
 """
 from sqlalchemy import (
     BigInteger, Boolean, Column, Date, DateTime, ForeignKey, ForeignKeyConstraint,
-    Identity, Integer, MetaData, Numeric, SmallInteger, Table, Text,
+    Identity, Integer, MetaData, Numeric, SmallInteger, Text,
     UniqueConstraint, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -32,9 +32,10 @@ def composite(local, remote):
                                 ondelete='RESTRICT', onupdate='RESTRICT')
 
 
-# FK target only, no ORM class: brands are outside participant 2 operations.
-Table('brands', Base.metadata, Column('id', BigInteger, primary_key=True),
-      Column('name', Text, nullable=False))
+class Brand(Base):
+    __tablename__ = 'brands'
+    id = identity()
+    name = Column(Text, nullable=False)
 
 
 class User(Base):

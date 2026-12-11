@@ -276,8 +276,9 @@ def test_history_filtering_and_stable_pages_for_equal_timestamps(fleet):
         trip = start(ws, vehicle_id=vehicle, tariff_id=ws.tariffs[1]).json()
         ids.append(trip['rental_id'])
         db(ws, "UPDATE rentals SET start_time='2026-01-01T12:00:00+03:00' WHERE id=%s", (ids[-1],))
-        db(ws, 'SELECT * FROM finish_rental(%s,%s,%s,80::smallint,%s)',
-           (ws.regular_id, ids[-1], trip['start_km'], uuid4()))
+        assert ws.client.post(f'/rentals/{ids[-1]}/finish',
+            headers={**ws.client_headers, 'Idempotency-Key': str(uuid4())},
+            json={'end_km': trip['start_km'], 'end_fuel': 80}).status_code == 200
     for sort, expected in (('-start_time', list(reversed(ids))), ('start_time', ids),
                            ('-id', list(reversed(ids))), ('id', ids)):
         actual = []
@@ -366,8 +367,7 @@ def test_real_transaction_failures_retry_only_allowed_states_and_rollback(fleet,
 def test_repeat_migrations_preserve_start_and_restore_feature_acl(fleet):
     ws = fleet
     key = uuid4()
-    rental_id = db(ws, 'SELECT rental_id FROM start_rental(%s,%s,%s,NULL,NULL,%s)',
-                   (ws.regular_id, ws.vehicles[0], ws.tariffs[0], key))[0][0]
+    rental_id = start(ws, key=key).json()['rental_id']
     before = business_state(ws)
     prepare_database(ws.settings.schema, ws.settings.password)
     prepare_database(ws.settings.schema, ws.settings.password)
@@ -379,7 +379,7 @@ def test_repeat_migrations_preserve_start_and_restore_feature_acl(fleet):
     assert ws.client.get(f'/vehicles/{ws.vehicles[1]}/tariffs', headers=ws.client_headers).status_code == 200
     assert ws.client.get(f'/rentals/{rental_id}', headers=ws.client_headers).status_code == 200
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
-        for command in ('SELECT * FROM vehicles', 'DELETE FROM payments', 'UPDATE rentals SET start_km=0',
+        for command in ('UPDATE vehicles SET commissioned_at=now()', 'DELETE FROM payments', 'UPDATE rentals SET start_km=0',
                         'DELETE FROM audit_log'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(command)
@@ -389,13 +389,16 @@ def test_completed_details_keep_services_payments_and_current_debt_independent(f
     ws = fleet
     rental_id = start(ws, service_ids=ws.services).json()['rental_id']
     db(ws, "UPDATE payment_simulator_config SET decline=true")
-    db(ws, 'SELECT * FROM finish_rental(%s,%s,100,80::smallint,%s)', (ws.regular_id, rental_id, uuid4()))
+    assert ws.client.post(f'/rentals/{rental_id}/finish',
+        headers={**ws.client_headers, 'Idempotency-Key': str(uuid4())},
+        json={'end_km': 100, 'end_fuel': 80}).status_code == 200
     card = ws.client.get(f'/rentals/{rental_id}', headers=ws.client_headers).json()
     price = Decimal(card['price'])
     assert card['status'] == 'completed' and len(card['services']) == 2
     assert card['payment_attempts'] == 1 and card['debt'] == card['price']
     db(ws, 'UPDATE payment_simulator_config SET decline=false')
-    db(ws, 'SELECT * FROM retry_payment(%s,%s,%s)', (ws.regular_id, rental_id, uuid4()))
+    assert ws.client.post(f'/rentals/{rental_id}/payments',
+        headers={**ws.client_headers, 'Idempotency-Key': str(uuid4())}).status_code == 201
     card = ws.client.get(f'/rentals/{rental_id}', headers=ws.client_headers).json()
     assert card['payment_attempts'] == 2 and len(card['payment_history']) == 2
     assert card['debt'] == '0.00' and Decimal(card['paid']) == price

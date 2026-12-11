@@ -11,17 +11,14 @@ from psycopg.types.json import set_json_loads
 
 from app.errors import ApiError
 
-from scripts.migrate import FUNCTION_UPDATES, MIGRATIONS
+from scripts.migrate import database_state, MigrationStateError
 
 
 def is_ready(settings):
-    expected = {"42_operation_roles.sql"} | set(MIGRATIONS) | {version for version, _ in FUNCTION_UPDATES}
     try:
         with psycopg.connect(**settings.connection_kwargs(), autocommit=True) as conn:
-            rows = conn.execute(sql.SQL("SELECT version FROM {}.schema_migrations").format(
-                sql.Identifier(settings.schema))).fetchall()
-            return expected.issubset({row[0] for row in rows})
-    except psycopg.Error:
+            return database_state(conn, settings.schema) == 'baseline'
+    except (psycopg.Error, MigrationStateError):
         # A readiness response must not expose SQL, credentials or connection details.
         return False
 
@@ -45,7 +42,9 @@ FUNCTION_CONFLICTS = {
 
 
 def call_function(settings, name, parameters):
-    """Commit the entire operation; replay only transactions PostgreSQL aborted."""
+    """Call a retained SQL report; retry only transactions PostgreSQL aborted."""
+    if name not in {'report_monthly_revenue', 'report_current_debts', 'report_analytics'}:
+        raise ValueError('Only retained SQL reports may use this entry point')
     statement = sql.SQL("SELECT * FROM {}.{}({})").format(
         sql.Identifier(settings.schema), sql.Identifier(name),
         sql.SQL(",").join(sql.Placeholder() for _ in parameters))
@@ -57,14 +56,8 @@ def call_function(settings, name, parameters):
                 result = conn.execute(statement, parameters).fetchone()
             return result
         except psycopg.Error as error:
-            conflict = (FUNCTION_CONFLICTS.get(name, {}).get(error.diag.constraint_name)
-                        if error.sqlstate == "23505" else None)
-            if error.sqlstate not in {"40001", "40P01"} and conflict is None:
+            if error.sqlstate not in {"40001", "40P01"}:
                 raise
             if attempt == 2:
-                if conflict is not None:
-                    field = {"KEY_REUSED": "request_key", "ACTIVE_RENTAL": "actor_id",
-                             "VEHICLE_UNAVAILABLE": "vehicle_id"}[conflict]
-                    raise ApiError(409, conflict, field=field) from None
                 raise ApiError(503, "TEMPORARILY_UNAVAILABLE") from None
             time.sleep(0.025 * (attempt + 1))

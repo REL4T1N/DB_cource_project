@@ -1,27 +1,37 @@
 """Interactive operator command. Operator credentials are never inherited by HTTP."""
 import getpass
+from dataclasses import replace
 import sys
 import warnings
 
-import psycopg
-from psycopg import sql
-from psycopg.rows import dict_row
 from pydantic import ValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import NullPool
 
+from app.accounts import provision_admin as create_admin
 from app.config import ConfigurationError, Settings
+from app.errors import ApiError
 from app.schemas import RegisterRequest
 from app.security import hash_password
+from app.transactions import make_session_factory, run_anonymous_operation
 from scripts.manage_db import OWNER
 
 
 def provision_admin(settings, account, operator_user, operator_password):
-    connection = {**settings.connection_kwargs(), "user": operator_user, "password": operator_password}
-    with psycopg.connect(**connection, row_factory=dict_row) as conn:
-        conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
-        result = conn.execute(sql.SQL("SELECT * FROM {}.provision_admin(%s,%s,%s,%s,%s)").format(
-            sql.Identifier(settings.schema)), (account.full_name, account.birth_date, account.phone,
-                account.email, hash_password(account.password.get_secret_value()))).fetchone()
-    return result
+    # This factory never enters HTTP state and never inherits the backend LOGIN.
+    factory = make_session_factory(replace(settings, user=operator_user, password=operator_password),
+                                   poolclass=NullPool)
+    password_hash = hash_password(account.password.get_secret_value())
+
+    def provision(session):
+        session.execute(text(f'SET LOCAL ROLE {OWNER}'))
+        return create_admin(session, account, password_hash)
+
+    try:
+        return run_anonymous_operation(factory, provision)
+    finally:
+        factory.kw['bind'].dispose()
 
 
 def main():
@@ -58,8 +68,8 @@ def main():
     except KeyboardInterrupt:
         print("Command interrupted.", file=sys.stderr)
         return 130
-    except psycopg.Error as error:
-        if error.sqlstate == "P0001" and error.diag.message_primary == "ACCOUNT_EXISTS":
+    except (ApiError, DBAPIError) as error:
+        if isinstance(error, ApiError) and error.code == "ACCOUNT_EXISTS":
             print("Account conflict; existing accounts and passwords were preserved.", file=sys.stderr)
         else:
             print("Administrator creation failed; check operator credentials, privileges and migrations.", file=sys.stderr)

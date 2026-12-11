@@ -70,12 +70,12 @@ def test_exact_money_pages_repeat_acl_and_sql_security(workspace):
     for _ in range(2): prepare_database(ws.settings.schema,ws.settings.password)
     assert ws.client.get('/admin/services',headers=ws.headers).json()['total']==3
     with psycopg.connect(**ws.settings.connection_kwargs(),autocommit=True) as conn:
-        for statement in ('UPDATE tariffs SET enabled=false','DELETE FROM services'):
+        for statement in ('UPDATE users SET role=\'admin\'','DELETE FROM rentals'):
             with pytest.raises(psycopg.errors.InsufficientPrivilege): conn.execute(statement)
         conn.execute('CREATE TEMP TABLE users(id bigint,role text)')
         conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')",(ws.regular_id,))
         conn.execute('SET search_path=pg_temp,public')
-        with pytest.raises(psycopg.errors.RaiseException,match='FORBIDDEN'):
+        with pytest.raises(psycopg.errors.UndefinedFunction):
             conn.execute(sql.SQL("SELECT * FROM {}.offer_operation(%s,'services','delete',1,NULL)").format(sql.Identifier(ws.settings.schema)),(ws.regular_id,))
 
 

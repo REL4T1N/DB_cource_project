@@ -8,17 +8,20 @@ from sqlalchemy.exc import DBAPIError, NoResultFound
 
 
 class ApiError(Exception):
-    def __init__(self, status_code, code, *, field=None, headers=None):
+    def __init__(self, status_code, code, *, field=None, headers=None, errors=None):
         self.status_code = status_code
         self.code = code
         self.field = field
         self.headers = headers
+        self.errors = errors
 
 
 def install_error_handlers(app):
     @app.exception_handler(ApiError)
     async def api_error_handler(request, error):
         content = {"code": error.code}
+        if error.errors is not None:
+            content['errors'] = error.errors
         if error.field is not None and error.code != "FORBIDDEN":
             content["field"] = error.field
         return JSONResponse(status_code=error.status_code, content=content, headers=error.headers)

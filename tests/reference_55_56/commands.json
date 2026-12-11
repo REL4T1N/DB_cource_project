@@ -1,0 +1,100 @@
+[
+  {
+    "actor_id": 4,
+    "path": "/rentals",
+    "key": "20000000-0000-0000-0000-000000000001",
+    "payload": {
+      "vehicle_id": 1,
+      "tariff_id": 1
+    },
+    "status": 201,
+    "result": {
+      "rental_id": 5,
+      "status": "active",
+      "start_time": "2026-12-10T14:50:26.781584+03:00",
+      "start_km": 60,
+      "start_fuel": 50,
+      "vehicle_id": 1,
+      "tariff_id": 1,
+      "billing_mode": "minute",
+      "unit_rate": "10.00",
+      "discount_pct": "0.00",
+      "service_snapshots": []
+    }
+  },
+  {
+    "actor_id": 4,
+    "path": "/rentals/5/finish",
+    "key": "20000000-0000-0000-0000-000000000002",
+    "payload": {
+      "end_km": 70,
+      "end_fuel": 14
+    },
+    "status": 200,
+    "result": {
+      "rental_id": 5,
+      "status": "completed",
+      "end_time": "2026-12-10T14:50:26.808687+03:00",
+      "end_km": 70,
+      "end_fuel": 14,
+      "distance_km": 10,
+      "price": "10.00",
+      "payment_id": 5,
+      "payment_status": "failed",
+      "debt": "10.00",
+      "vehicle_status": "maintenance",
+      "maintenance_id": 2
+    }
+  },
+  {
+    "actor_id": 4,
+    "path": "/rentals/5/payments",
+    "key": "20000000-0000-0000-0000-000000000003",
+    "payload": null,
+    "status": 201,
+    "result": {
+      "payment_id": 6,
+      "rental_id": 5,
+      "amount": "10.00",
+      "status": "failed",
+      "attempted_at": "2026-12-10T14:50:26.836632+03:00",
+      "debt": "10.00"
+    }
+  },
+  {
+    "actor_id": 3,
+    "path": "/maintenance/1/close",
+    "key": "20000000-0000-0000-0000-000000000004",
+    "payload": {
+      "end_km": 100,
+      "end_fuel": 50
+    },
+    "status": 200,
+    "result": {
+      "maintenance_id": 1,
+      "vehicle_id": 3,
+      "closed_at": "2026-12-10T14:50:26.866880+03:00",
+      "close_km": 100,
+      "close_fuel": 50,
+      "vehicle_status": "available"
+    }
+  },
+  {
+    "actor_id": 3,
+    "path": "/maintenance",
+    "key": "20000000-0000-0000-0000-000000000005",
+    "payload": {
+      "vehicle_id": 3,
+      "reason": "Reference next inspection"
+    },
+    "status": 201,
+    "result": {
+      "maintenance_id": 3,
+      "vehicle_id": 3,
+      "origin": "manual",
+      "reason": "Reference next inspection",
+      "opened_at": "2026-12-10T14:50:26.887620+03:00",
+      "vehicle_status": "maintenance"
+    }
+  }
+]

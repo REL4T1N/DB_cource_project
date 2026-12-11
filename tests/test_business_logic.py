@@ -1,48 +1,9 @@
-from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from db import SQL, run
+from db import run
 from conftest import ROOT
-from migrate import FUNCTION_UPDATES, MIGRATIONS, migrate
-
-
-@pytest.mark.parametrize('seconds,km,mode,rate,discount,services,expected', [
-    (601, 7, 'minute', 10, 10, 80, '179.00'),
-    (601, 7, 'km', 4, 10, 80, '105.20'),
-    (0, 0, 'minute', 10, 0, 0, '10.00'),
-    (0, 0, 'km', 4, 0, 0, '0.00'),
-    (60, 1, 'minute', 10, 0, 0, '10.00'),
-    ('60.0001', 1, 'minute', 10, 0, 0, '20.00'),
-    (61, 2, 'km', 4, 0, 0, '8.00'),
-    (61, 2, 'minute', 10, 100, 80, '80.00'),
-    (3600, 0, 'km', 4, 0, 80, '80.00'),
-    # Округление базы или услуг до сложения изменило бы итог.
-    (1, 1, 'km', '0.015', 50, '0.004', '0.01'),
-    (1, 1, 'km', '0.005', 0, 0, '0.01'),
-    (1, 2147483647, 'km', 1, 0, 0, '2147483647.00'),
-])
-def test_price(check, seconds, km, mode, rate, discount, services, expected):
-    assert Decimal(check(f"SELECT calculate_price({seconds},{km},'{mode}',{rate},{discount},{services});",
-                         controls=False)) == Decimal(expected)
-
-
-BAD_ARGUMENTS = [
-    (0, 'NULL'), (0, '-1'), (0, "'NaN'"), (0, "'Infinity'"), (0, "'-Infinity'"),
-    (1, 'NULL'), (1, '-1'), (2, 'NULL'), (2, "'day'"),
-    (3, 'NULL'), (3, '0'), (3, '-1'), (3, "'NaN'"), (3, "'Infinity'"), (3, "'-Infinity'"),
-    (4, 'NULL'), (4, '-0.01'), (4, '100.01'), (4, "'NaN'"), (4, "'Infinity'"), (4, "'-Infinity'"),
-    (5, 'NULL'), (5, '-1'), (5, "'NaN'"), (5, "'Infinity'"), (5, "'-Infinity'"),
-]
-
-
-@pytest.mark.parametrize('index,value', BAD_ARGUMENTS)
-def test_price_rejects_bad_arguments(check, index, value):
-    args = ['60', '0', "'minute'", '10', '0', '0']
-    args[index] = value
-    field = ['elapsed_seconds', 'distance_km', 'billing_mode', 'unit_rate', 'discount_pct', 'services_total'][index]
-    with pytest.raises(RuntimeError, match=field):
-        check('SELECT calculate_price(' + ','.join(args) + ');', controls=False)
+from migrate import BASELINE_VERSION, MIGRATIONS, migrate
 
 
 @pytest.mark.parametrize('change', ['kilometrage=59', 'kilometrage=-1'])
@@ -129,29 +90,26 @@ def test_failed_writes_do_not_leave_audit(check):
     """) == '0'
 
 
-def test_upgrade_repeat_migration_and_actor_scope(monkeypatch):
+def test_repeat_baseline_migration_preserves_data_and_actor_scope(monkeypatch):
     schema = 'business_test_' + uuid4().hex
     run(f'CREATE SCHEMA {schema};')
     try:
         monkeypatch.setenv('PGOPTIONS', f'-c search_path={schema}')
-        # Воспроизводим заполненную базу с уже применённой версией 07.
-        run('BEGIN; CREATE TABLE schema_migrations(version text PRIMARY KEY, '
-            'applied_at timestamptz NOT NULL DEFAULT current_timestamp);' +
-            '\n'.join((SQL / f).read_text() +
-                      f"\nINSERT INTO schema_migrations(version) VALUES ('{f}');"
-                      for f in MIGRATIONS[:4]) +
-            (ROOT / 'tests/control.sql').read_text() + 'COMMIT;')
-        history_sql = "SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM rentals r;"
+        migrate()
+        run((ROOT / 'tests/control.sql').read_text(encoding='utf-8'))
+        history_sql = 'SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM rentals r;'
         original_history = run(history_sql, tuples=True)
+        original_audit = run('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_log a;', tuples=True)
         migrate()
         migrate()
         assert run(history_sql, tuples=True) == original_history
-        assert run('SELECT count(*) FROM schema_migrations;', tuples=True).strip() == str(len(MIGRATIONS) + len(FUNCTION_UPDATES))
-        assert run('SELECT count(*) FROM audit_log;', tuples=True).strip() == '0'
+        assert run('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_log a;', tuples=True) == original_audit
+        assert set(run('SELECT version FROM schema_migrations;', tuples=True).splitlines()) == {
+            BASELINE_VERSION, *(version for version, _ in MIGRATIONS)}
         assert run('SELECT count(*) FROM rentals;', tuples=True).strip() == '3'
         assert run("BEGIN; SET LOCAL app.actor_id='2'; UPDATE vehicles SET kilometrage=61; COMMIT;"
                    "BEGIN; UPDATE vehicles SET kilometrage=62; COMMIT;"
-                   "SELECT coalesce(actor_id::text,'NULL') FROM audit_log ORDER BY id;",
+                   "SELECT coalesce(actor_id::text,'NULL') FROM audit_log WHERE action='UPDATE' ORDER BY id;",
                    tuples=True).splitlines() == ['2', 'NULL']
     finally:
         run(f'DROP SCHEMA {schema} CASCADE;')

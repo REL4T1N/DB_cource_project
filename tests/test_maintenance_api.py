@@ -336,7 +336,7 @@ def test_checked_reads_survive_repeat_acl_and_ignore_temporary_users(fleet):
                            ('list_maintenance', (ws.regular_id, None, None, None, 20, 0, 'id'))):
             statement = sql.SQL('SELECT * FROM {}.{}({})').format(sql.Identifier(ws.settings.schema), sql.Identifier(name),
                 sql.SQL(',').join(sql.Placeholder() for _ in args))
-            with pytest.raises(psycopg.errors.RaiseException, match='FORBIDDEN'):
+            with pytest.raises(psycopg.errors.UndefinedFunction):
                 conn.execute(statement, args)
 
 

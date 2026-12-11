@@ -9,6 +9,8 @@ import psycopg
 from psycopg import sql
 
 from app.config import ConfigurationError, schema_name
+from scripts import migrate as migrations
+from scripts.migrate import database_state, MigrationStateError
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "carsharing_owner"
@@ -40,8 +42,17 @@ def owner_environment(schema):
 
 def run_script(filename, schema, *args):
     # Passwords remain in the subprocess environment, never command-line arguments.
-    subprocess.run([sys.executable, str(ROOT / "scripts" / filename), *args],
-                   env=owner_environment(schema), check=True, capture_output=True)
+    try:
+        subprocess.run([sys.executable, str(ROOT / "scripts" / filename), *args],
+                       env=owner_environment(schema), check=True, capture_output=True)
+    except subprocess.CalledProcessError as error:
+        # Only application-authored state errors cross the CLI boundary.
+        # SQL/server diagnostics still take the existing sanitized error path.
+        message = error.stderr.decode('utf-8', 'replace').strip()
+        prefix = 'Migration state error: '
+        if filename == 'migrate.py' and message.startswith(prefix) and '\n' not in message:
+            raise MigrationStateError(message[len(prefix):]) from None
+        raise
 
 
 def prepare_database(schema, password):
@@ -52,13 +63,18 @@ def prepare_database(schema, password):
         # Keep role/schema preparation and migrations/ACL serial across setup commands.
         conn.execute("SELECT pg_advisory_lock(7812510600)")
         with conn.transaction():
+            conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
+            existing = conn.execute("""SELECT r.rolname FROM pg_namespace n
+                JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=%s""", (schema,)).fetchone()
+            # Reject unsupported installations before any role, credential or ACL writes.
+            if existing:
+                database_state(conn, schema)
+            migrations.expected_checksums()
+            if existing and existing[0] != OWNER:
+                raise ConfigurationError("Existing application schema has a different owner")
             ensure_role(conn, OWNER)
             ensure_role(conn, API)
             ensure_role(conn, BACKEND, login=True)
-            existing = conn.execute("""SELECT r.rolname FROM pg_namespace n
-                JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=%s""", (schema,)).fetchone()
-            if existing and existing[0] != OWNER:
-                raise ConfigurationError("Existing application schema has a different owner")
             conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {} AUTHORIZATION {}").format(
                 sql.Identifier(schema), sql.Identifier(OWNER)))
             owned = conn.execute("""SELECT EXISTS(
@@ -81,15 +97,10 @@ def prepare_database(schema, password):
 
         run_script("migrate.py", schema)
         with conn.transaction():
+            conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
             conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
             conn.execute(sql.SQL("SET LOCAL search_path = {}").format(sql.Identifier(schema)))
-            for name in ("13_roles.sql", "14_runtime_roles.sql", "16_account_roles.sql",
-                         "18_administration_roles.sql", "20_verification_roles.sql",
-                         "22_rental_catalog_roles.sql", "24_revenue_report_roles.sql",
-                         "26_maintenance_roles.sql", "28_current_debts_roles.sql",
-                         "30_client_blocking_roles.sql", "32_brand_model_roles.sql", "34_vehicle_roles.sql", "36_offer_roles.sql", "38_promocode_roles.sql", "40_analytics_roles.sql",
-                         "42_operation_roles.sql"):
-                conn.execute((ROOT / "sql" / name).read_text(encoding="utf-8"))
+            migrations.apply_acl(conn, schema)
 
 
 def seed_demo(schema):
@@ -111,7 +122,7 @@ def main():
             with psycopg.connect() as conn:
                 conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(OWNER)))
                 conn.execute(sql.SQL("REFRESH MATERIALIZED VIEW {}.mv_monthly_revenue").format(sql.Identifier(schema)))
-    except ConfigurationError as exc:
+    except (ConfigurationError, MigrationStateError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except (psycopg.Error, subprocess.SubprocessError, OSError):

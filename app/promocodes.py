@@ -1,11 +1,10 @@
 from datetime import datetime
 from typing import Annotated, Literal
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, AfterValidator, field_validator, model_validator
 from app.catalog_schemas import catalog_name
-from app.database import call_function
 from app.dependencies import current_user
-from app.offers import Admin, Config, Empty, OfferQuery, Rate, errors
+from app.offers import Admin, Empty, OfferQuery, Rate, errors
 from app.rental_schemas import BodyId, Money, Page, TariffQuery
 from app.schemas import Input, PositiveId
 
@@ -72,23 +71,25 @@ class Assignment(BaseModel):
     used_at: AwareDatetime | None
     rental_id: int | None
 router=APIRouter(tags=['Promocodes'],responses=errors)
+def service(request: Request):
+    return request.app.state.promocodes
+Config = Annotated[object,Depends(service)]
 def save(config,user,body,id=None):
-    return call_function(config,'save_promocode',(user['id'],id,body.code,body.percent,body.valid_from,body.valid_until,body.enabled))['card']
+    return config.save(user['id'],body,id)
 @router.post('/admin/promocodes',status_code=201,response_model=Promo)
 def create(user: Admin,config: Config,body: PromoRequest,query: Empty): return save(config,user,body)
 @router.patch('/admin/promocodes/{id}',response_model=Promo)
 def patch(id: PositiveId,user: Admin,config: Config,body: PromoPatch,query: Empty): return save(config,user,body,id)
 @router.get('/admin/promocodes/{id}',response_model=Promo)
-def card(id: PositiveId,user: Admin,config: Config,query: Empty): return call_function(config,'promocode_card',(user['id'],id,False))['card']
+def card(id: PositiveId,user: Admin,config: Config,query: Empty): return config.card(user['id'],id)
 @router.delete('/admin/promocodes/{id}',status_code=204)
 def delete(id: PositiveId,user: Admin,config: Config,query: Empty):
-    call_function(config,'promocode_card',(user['id'],id,True))
+    config.card(user['id'],id,remove=True)
     return Response(status_code=204)
 @router.post('/admin/users/{id}/promocodes',status_code=201,response_model=Assignment)
-def assign(id: PositiveId,user: Admin,config: Config,body: AssignmentRequest,query: Empty): return call_function(config,'assign_promocode',(user['id'],id,body.promocode_id))['card']
+def assign(id: PositiveId,user: Admin,config: Config,body: AssignmentRequest,query: Empty): return config.assign(user['id'],id,body.promocode_id)
 def page(config,user,personal,query):
-    row=call_function(config,'list_promocodes',(user['id'],personal,getattr(query,'code',None),getattr(query,'enabled',None),query.limit,query.offset,query.sort))
-    return {**row,'limit':query.limit,'offset':query.offset}
+    return config.page(user['id'],personal,query)
 @router.get('/admin/promocodes',response_model=Page[Promo])
 def all_promos(user: Admin,config: Config,query: Annotated[AdminQuery,Query()]): return page(config,user,False,query)
 @router.get('/me/promocodes',response_model=Page[AssignedPromo])

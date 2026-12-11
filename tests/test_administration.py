@@ -246,20 +246,14 @@ def test_queue_rechecks_role_after_token_issue(workspace):
     assert response.status_code == 403 and response.json() == {"code": "FORBIDDEN"}
 
 
-def test_private_provisioning_and_sql_queue_role_checks(workspace):
-    schema = sql.Identifier(workspace.settings.schema)
+def test_private_provisioning_and_queue_use_python(workspace):
+    schema = workspace.settings.schema
     with psycopg.connect(**workspace.settings.connection_kwargs(), autocommit=True) as conn:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute(sql.SQL("SELECT * FROM {}.provision_admin('x','1990-01-01','+79011234567','x@example.test','$argon2id$x')").format(schema))
-        conn.execute("CREATE TEMP TABLE users(id bigint,role text)")
-        conn.execute("INSERT INTO pg_temp.users VALUES (%s,'admin')", (workspace.regular_id,))
-        conn.execute("SET search_path=pg_temp,public")
-        with pytest.raises(psycopg.errors.RaiseException, match="FORBIDDEN"):
-            conn.execute(sql.SQL("SELECT * FROM {}.list_verifications(%s,'pending',20,0,'id')").format(schema), (workspace.regular_id,))
-        with pytest.raises(psycopg.errors.RaiseException, match="INVALID_QUERY"):
-            conn.execute(sql.SQL("SELECT * FROM {}.list_verifications(%s,'pending',20,0,'password_hash')").format(schema), (workspace.admin_id,))
-        assert conn.execute(sql.SQL("SELECT total FROM {}.list_verifications(%s,'pending',20,0,'id')").format(schema),
-                            (workspace.admin_id,)).fetchone()[0] == 0
+        assert conn.execute('SELECT to_regprocedure(%s)',
+            (schema + '.provision_admin(text,date,text,text,text)',)).fetchone()[0] is None
+        assert conn.execute('SELECT to_regprocedure(%s)',
+            (schema + '.list_verifications(bigint,text,integer,bigint,text)',)).fetchone()[0] is None
+    assert workspace.client.get('/admin/verifications', headers=workspace.client_headers).status_code == 403
 
 
 def test_repeat_setup_preserves_admin_queue_and_privilege_boundaries(workspace):
@@ -270,8 +264,8 @@ def test_repeat_setup_preserves_admin_queue_and_privilege_boundaries(workspace):
     response = workspace.client.get("/admin/verifications", headers=workspace.headers)
     assert response.status_code == 200 and response.json()["items"][0]["id"] == expected
     with psycopg.connect(**workspace.settings.connection_kwargs()) as conn:
-        assert not conn.execute("SELECT has_function_privilege(current_user,%s,'EXECUTE')",
-            (workspace.settings.schema + ".provision_admin(text,date,text,text,text)",)).fetchone()[0]
+        assert conn.execute("SELECT to_regprocedure(%s)",
+            (workspace.settings.schema + ".provision_admin(text,date,text,text,text)",)).fetchone()[0] is None
 
 
 def test_concurrent_provisioning_preserves_the_winning_admin_password(deployment):

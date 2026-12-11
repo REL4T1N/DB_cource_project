@@ -1,5 +1,9 @@
 # Python maintenance (stage 4)
 
+> Исторический документ предыдущей архитектуры. Прежняя SQL-цепочка удалена; её команды не являются инструкцией текущего развёртывания. Актуальны [README](../README.md) и [спецификация SQL baseline](sql_refactoring_spec.md).
+
+> Исторический отчёт. Текущая архитектура, развёртывание и состав функций: [приёмка ORM](orm_cutover.md), [спецификация](orm_refactoring_spec.md). Команды и SQL-функции ниже относятся к прежнему этапу.
+
 `app.maintenance_operations` exposes `open_maintenance` / `close_maintenance`
 inside `transactions.operation`, plus `run_open_maintenance` /
 `run_close_maintenance` wrappers that commit before returning. Result fields and
