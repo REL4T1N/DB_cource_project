@@ -1,7 +1,7 @@
 """Client access changes share the user lock and SQL audit used by review."""
 from sqlalchemy import func, select
 
-from app.accounts import user_profile
+from app.account_queries import user_profile
 from app.errors import ApiError
 from app.orm import DrivingLicense
 from app.verifications import admin, audit_event, locked_user
