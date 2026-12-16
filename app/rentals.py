@@ -1,5 +1,6 @@
 """ORM catalog/history reads and committed rental/payment commands."""
 
+from app.fleet_queries import available_vehicles
 from app.rental_start import run_start_rental
 from app.rental_finish import run_finish_rental
 from app.payments import run_retry_payment
@@ -14,7 +15,6 @@ class Rentals:
         self.settings = settings
 
     def available(self, query):
-        from app.fleet_queries import available_vehicles
         with self.session_factory.begin() as session:
             result = available_vehicles(session, query)
         return result

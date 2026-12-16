@@ -5,7 +5,7 @@ from sqlalchemy import Date, Text, cast, delete, exists, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from sqlalchemy.exc import IntegrityError
 
-from app.accounts import user_profile
+from app.account_queries import user_profile
 from app.errors import ApiError
 from app.orm import DrivingLicense, LicenseCategory, Rental, User
 
