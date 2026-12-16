@@ -14,4 +14,3 @@ def user_profile(session, user_id):
     ).where(User.id == user_id)).mappings().first()
     result = dict(row) if row is not None else None
     return result
-
