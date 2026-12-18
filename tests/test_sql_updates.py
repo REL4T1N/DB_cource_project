@@ -117,6 +117,8 @@ def test_populated_upgrade_replays_all_receipts_and_preserves_every_value(fleet,
     closed = close_job(ws, opened['maintenance_id'], key=keys[4]).json()
     report = debts(ws).json()
     before = saved(ws.settings)
+    # Чистая установка применяет только текущую версию прав.
+    initial_acl = runner.ACL_VERSION
     release.publish(files=(INDEX,), acl=ACL)
     assert not is_ready(ws.settings)
     for attempt in range(3):
@@ -144,7 +146,7 @@ def test_populated_upgrade_replays_all_receipts_and_preserves_every_value(fleet,
         else:
             assert current == upgraded
     assert {r[0]['version'] for r in upgraded['schema_migrations']} == {
-        runner.BASELINE_VERSION, *(v for v, _ in runner.MIGRATIONS), *(v for v, _ in runner.ACL_RELEASES)}
+        runner.BASELINE_VERSION, *(v for v, _ in runner.MIGRATIONS), initial_acl, runner.ACL_VERSION}
     with psycopg.connect(**ws.settings.connection_kwargs(), autocommit=True) as conn:
         assert conn.execute("SELECT has_column_privilege(current_user,%s,'applied_at','SELECT')",
                             (ws.settings.schema + '.schema_migrations',)).fetchone() == (True,)
