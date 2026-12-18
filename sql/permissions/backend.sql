@@ -1,4 +1,4 @@
--- Current ACL backend_acl_v1, equivalent to historical ACL 56.
+-- backend_acl_v2. Расстояние поездки вычисляется при чтении, права на его запись не нужны.
 -- Выполнять владельцем объектов после migrate.py в транзакции, search_path=<схема>.
 -- Групповая роль без LOGIN и пароля; LOGIN создаётся отдельно средством развёртывания.
 DO $roles$
@@ -71,8 +71,8 @@ GRANT SELECT (id, model_id, fuel_level, kilometrage, status),
     UPDATE (fuel_level, kilometrage, status) ON vehicles TO carsharing_api;
 GRANT INSERT (user_id, vehicle_id, tariff_id, start_time, status, start_km, start_fuel,
     billing_mode, unit_rate, discount_pct, start_key, start_payload,
-    end_time, end_km, end_fuel, distance_km, price, finish_key, finish_payload),
-    UPDATE (status, end_time, end_km, end_fuel, distance_km, price, finish_key, finish_payload)
+    end_time, end_km, end_fuel, price, finish_key, finish_payload),
+    UPDATE (status, end_time, end_km, end_fuel, price, finish_key, finish_payload)
     ON rentals TO carsharing_api;
 GRANT INSERT (rental_id, service_id, unit_price) ON rental_services TO carsharing_api;
 GRANT INSERT (rental_id, amount, status, attempted_at, request_key) ON payments TO carsharing_api;

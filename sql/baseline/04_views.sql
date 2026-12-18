@@ -8,8 +8,13 @@ WHERE v.status='available' AND v.fuel_level>=15 AND t.tariffs IS NOT NULL
   AND NOT EXISTS (SELECT FROM maintenance x WHERE x.vehicle_id=v.id AND x.closed_at IS NULL)
   AND NOT EXISTS (SELECT FROM rentals r WHERE r.vehicle_id=v.id AND r.status='active');
 
+-- Расстояние вычисляем из показаний одометра. До возврата результат равен NULL.
 CREATE VIEW v_rental_details AS
-SELECT r.*, u.full_name, v.license_plate_number, coalesce(s.items,'[]'::jsonb) AS services,
+SELECT r.id, r.user_id, r.vehicle_id, r.tariff_id, r.start_time, r.end_time,
+       r.status, r.start_km, r.end_km, r.end_km - r.start_km AS distance_km,
+       r.start_fuel, r.end_fuel, r.billing_mode, r.unit_rate, r.discount_pct,
+       r.price, r.start_key, r.finish_key, r.start_payload, r.finish_payload,
+       u.full_name, v.license_plate_number, coalesce(s.items,'[]'::jsonb) AS services,
        coalesce(p.paid,0) AS paid, coalesce(p.attempts,0) AS payment_attempts
 FROM rentals r JOIN users u ON u.id=r.user_id JOIN vehicles v ON v.id=r.vehicle_id
 -- Услуги и платежи собираем отдельно для текущей аренды: две услуги и две попытки оплаты не удвоят сумму.
@@ -26,7 +31,7 @@ LEFT JOIN LATERAL (
 CREATE MATERIALIZED VIEW mv_monthly_revenue AS
 SELECT date_trunc('month',attempted_at AT TIME ZONE 'Europe/Moscow')::date AS month, sum(amount) AS revenue
 FROM payments WHERE status='succeeded' GROUP BY 1;
-CREATE UNIQUE INDEX monthly_revenue_month ON mv_monthly_revenue(month);
+CREATE UNIQUE INDEX monthly_revenue_month ON mv_monthly_revenue(month); -- для конкурентного обновления и ускорения поиска по месяцам
 
 CREATE VIEW lock_users AS
     SELECT id, role, birth_date, verification_status, true AS lock_only FROM users;

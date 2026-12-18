@@ -22,7 +22,7 @@ def test_realistic_fleet_history(monkeypatch):
             WHERE r.status='completed' AND (
                 (r.end_fuel<15) <> (m.id IS NOT NULL)
                 OR m.opened_at<>r.end_time OR m.vehicle_id<>r.vehicle_id
-                OR r.end_fuel <> r.start_fuel-CASE WHEN r.distance_km=0 THEN 0 ELSE greatest(1,round(r.distance_km*0.16)) END
+                OR r.end_fuel <> r.start_fuel-CASE WHEN (r.end_km - r.start_km)=0 THEN 0 ELSE greatest(1,round((r.end_km - r.start_km)*0.16)) END
                 OR (m.closed_at IS NOT NULL AND
                     (m.close_km<>r.end_km OR m.close_fuel NOT BETWEEN 90 AND 100)));
         """) == "0"
@@ -43,7 +43,7 @@ def test_realistic_fleet_history(monkeypatch):
                 OR (status='maintenance') <> EXISTS(SELECT FROM maintenance m WHERE m.vehicle_id=v.id AND m.closed_at IS NULL);
         """) == "0"
         assert scalar("""
-            SELECT r.start_fuel,r.distance_km,r.end_fuel,extract(epoch FROM r.end_time-r.start_time)::integer/60,
+            SELECT r.start_fuel,(r.end_km - r.start_km),r.end_fuel,extract(epoch FROM r.end_time-r.start_time)::integer/60,
                    m.close_km, m.close_fuel>=90
             FROM rentals r JOIN vehicles v ON v.id=r.vehicle_id
             LEFT JOIN maintenance m ON m.source_rental_id=r.id WHERE v.license_plate_number='DEMO1'
@@ -62,13 +62,13 @@ def test_realistic_fleet_history(monkeypatch):
         """) == "1"
         assert scalar("""
             SELECT count(*) FROM rentals r WHERE status='completed' AND price<>round(
-                (CASE WHEN billing_mode='km' THEN distance_km ELSE
+                (CASE WHEN billing_mode='km' THEN (end_km - start_km) ELSE
                   greatest(1,ceil(extract(epoch FROM end_time-start_time)/60)) END)
                 *unit_rate*(1-discount_pct/100) +
                 (SELECT coalesce(sum(unit_price),0) FROM rental_services WHERE rental_id=r.id),2);
         """) == "0"
         assert scalar("""
-            SELECT EXISTS(SELECT FROM rentals WHERE distance_km=0 AND billing_mode='km' AND price=0),
+            SELECT EXISTS(SELECT FROM rentals WHERE (end_km - start_km)=0 AND billing_mode='km' AND price=0),
                    EXISTS(SELECT FROM rentals WHERE end_fuel=15),
                    EXISTS(SELECT FROM users u WHERE verification_status='verified' AND NOT EXISTS
                        (SELECT FROM rentals WHERE user_id=u.id)),

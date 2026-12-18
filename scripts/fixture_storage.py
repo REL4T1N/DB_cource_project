@@ -23,7 +23,7 @@ def update_rows(session, model, rows, fields):
                     .values({f: source.c[f] for f in fields}))
 
 
-FINISH_FIELDS = ('status', 'end_time', 'end_km', 'distance_km', 'end_fuel', 'price', 'finish_key', 'finish_payload')
+FINISH_FIELDS = ('status', 'end_time', 'end_km', 'end_fuel', 'price', 'finish_key', 'finish_payload')
 CLOSE_FIELDS = ('closed_by', 'closed_at', 'close_km', 'close_fuel', 'close_key')
 JOB_FIELDS = ('vehicle_id', 'source_rental_id', 'origin', 'reason', 'opened_at', 'opened_by',
               'closed_by', 'closed_at', 'open_key', 'close_key', 'close_km', 'close_fuel')

@@ -85,7 +85,7 @@ def invariants(ws, count):
             lead(start_fuel) OVER w AS next_fuel FROM rentals WINDOW w AS(PARTITION BY vehicle_id ORDER BY start_time))
         SELECT count(*) FROM h LEFT JOIN maintenance m ON m.source_rental_id=h.id WHERE
         (h.status='completed' AND ((h.end_fuel<15)<>(m.id IS NOT NULL)
-            OR h.end_fuel<>h.start_fuel-CASE WHEN h.distance_km=0 THEN 0 ELSE greatest(1,round(h.distance_km*0.16)) END
+            OR h.end_fuel<>h.start_fuel-CASE WHEN (h.end_km - h.start_km)=0 THEN 0 ELSE greatest(1,round((h.end_km - h.start_km)*0.16)) END
             OR m.opened_at<>h.end_time OR m.vehicle_id<>h.vehicle_id))
         OR (next_start IS NOT NULL AND (end_time IS NULL OR next_start<end_time OR next_km<>end_km
             OR next_fuel<>coalesce(m.close_fuel,end_fuel) OR (m.id IS NOT NULL AND
@@ -97,14 +97,14 @@ def invariants(ws, count):
         (status='rented')<>EXISTS(SELECT FROM rentals r WHERE r.vehicle_id=v.id AND r.status='active')
         OR (status='maintenance')<>EXISTS(SELECT FROM maintenance m WHERE m.vehicle_id=v.id AND m.closed_at IS NULL)""") == [(0,)]
     assert db(ws, """SELECT count(*) FROM rentals r WHERE status='completed' AND price<>round(
-        unit_rate*(CASE WHEN billing_mode='km' THEN distance_km ELSE greatest(1,ceil(extract(epoch FROM end_time-start_time)/60)) END)
+        unit_rate*(CASE WHEN billing_mode='km' THEN (end_km - start_km) ELSE greatest(1,ceil(extract(epoch FROM end_time-start_time)/60)) END)
         *(1-discount_pct/100)+(SELECT coalesce(sum(unit_price),0) FROM rental_services WHERE rental_id=r.id),2)""") == [(0,)]
     assert db(ws, """SELECT count(*) FILTER(WHERE p.status='failed'),count(DISTINCT r.id) FILTER(WHERE p.status='failed'
         AND EXISTS(SELECT FROM payments ok WHERE ok.rental_id=r.id AND ok.status='succeeded'))
         FROM payments p JOIN rentals r ON r.id=p.rental_id""") == [(2, 1)]
     assert db(ws, """SELECT count(*) FROM rentals r WHERE status='completed' AND price>0 AND NOT EXISTS
         (SELECT FROM payments p WHERE p.rental_id=r.id AND p.status='succeeded')""") == [(1,)]
-    assert db(ws, """SELECT EXISTS(SELECT FROM rentals WHERE distance_km=0 AND billing_mode='km' AND price=0),
+    assert db(ws, """SELECT EXISTS(SELECT FROM rentals WHERE (end_km - start_km)=0 AND billing_mode='km' AND price=0),
         EXISTS(SELECT FROM rentals WHERE end_fuel=15),EXISTS(SELECT FROM rentals WHERE discount_pct=100),
         EXISTS(SELECT FROM services s WHERE NOT EXISTS(SELECT FROM rental_services WHERE service_id=s.id)),
         EXISTS(SELECT FROM users u WHERE verification_status='verified' AND NOT EXISTS(SELECT FROM rentals WHERE user_id=u.id)),

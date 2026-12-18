@@ -19,7 +19,7 @@ def finish_receipt(session, trip):
         Maintenance.source_rental_id == trip.id))
     return dict(finished_rental_id=trip.id, status='completed', end_time=trip.end_time,
                 final_km=trip.end_km, final_fuel=trip.end_fuel,
-                distance_km=trip.distance_km, price=trip.price, payment_id=payment.id,
+                distance_km=trip.end_km - trip.start_km, price=trip.price, payment_id=payment.id,
                 payment_status=payment.status,
                 debt=Decimal(0) if payment.status == 'succeeded' else trip.price,
                 vehicle_status='maintenance' if trip.end_fuel < 15 else 'available',
@@ -78,7 +78,7 @@ def finish_rental(session, actor_id, rental_id, end_km, end_fuel, request_key):
     session.execute(text("SELECT set_config('app.actor_id', :actor, true)"), {'actor': str(actor_id)})
     trip.status, trip.end_time = 'completed', finished
     trip.end_km, trip.end_fuel = end_km, end_fuel
-    trip.distance_km, trip.price = end_km - trip.start_km, total
+    trip.price = total
     trip.finish_key, trip.finish_payload = request_key, payload
     session.flush()
     record_payment(session, trip.id, total, finished, request_key)

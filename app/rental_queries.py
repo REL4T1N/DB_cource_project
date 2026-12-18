@@ -27,7 +27,8 @@ def cards(user):
     # Explicit public fields exclude idempotency keys and normalized request payloads.
     statement = select(Rental.id, Rental.user_id, Rental.vehicle_id, Rental.tariff_id,
         User.full_name, Vehicle.license_plate_number, Rental.status, Rental.start_time,
-        Rental.end_time, Rental.start_km, Rental.end_km, Rental.distance_km,
+        Rental.end_time, Rental.start_km, Rental.end_km,
+        (Rental.end_km - Rental.start_km).label('distance_km'),
         Rental.start_fuel, Rental.end_fuel, Rental.billing_mode, Rental.unit_rate,
         Rental.discount_pct, Rental.price, services.c.services, payments.c.paid,
         payments.c.payment_attempts, payments.c.payment_history,

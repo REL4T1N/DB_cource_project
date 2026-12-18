@@ -57,7 +57,7 @@ BEGIN
     -- Обращение к users и driving_licenses не требуется.
     IF TG_TABLE_NAME = 'rentals' THEN
         allowed_fields := ARRAY['id','user_id','vehicle_id','tariff_id','start_time','end_time',
-            'status','start_km','end_km','distance_km','start_fuel','end_fuel',
+            'status','start_km','end_km','start_fuel','end_fuel',
             'billing_mode','unit_rate','discount_pct','price','start_key','finish_key'];
     ELSE
         allowed_fields := ARRAY['id','model_id','license_plate_number','vin','manufacture_year',

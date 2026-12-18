@@ -125,7 +125,6 @@ class Rental(Base):
     status = Column(Text, nullable=False)
     start_km = Column(Integer, nullable=False)
     end_km = Column(Integer, nullable=True)
-    distance_km = Column(Integer, nullable=True)
     start_fuel = Column(SmallInteger, nullable=False)
     end_fuel = Column(SmallInteger, nullable=True)
     billing_mode = Column(Text, nullable=False)

@@ -36,7 +36,7 @@ ACTIVE = """INSERT INTO rentals(user_id,vehicle_id,tariff_id,start_time,status,s
     VALUES(1,1,1,'2025-03-01','active',60,50,'minute',10,gen_random_uuid(),
            '{"password":"secret", "driving_license_id":"1234567890"}');"""
 FINISH = """UPDATE rentals SET status='completed',end_time=start_time,end_km=start_km,
-    distance_km=0,end_fuel=50,price=10,finish_key=gen_random_uuid(),
+    end_fuel=50,price=10,finish_key=gen_random_uuid(),
     finish_payload='{"password_hash":"hidden"}' WHERE status='active';"""
 
 

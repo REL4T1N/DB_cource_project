@@ -87,7 +87,7 @@ def simulate(cars, drivers, tariffs, services, promos, admin_id, count, seed, wr
                 trip.start['billing_mode'], trip.start['unit_rate'], trip.start['discount_pct'],
                 sum((s['price'] for s in trip.services), Decimal(0)))
             finish_key = key('real-finish-' + str(trip.start['start_key']))
-            trip.finish = dict(status='completed', end_time=instant, end_km=end_km, distance_km=trip.km,
+            trip.finish = dict(status='completed', end_time=instant, end_km=end_km,
                 end_fuel=remaining, price=charge, finish_key=finish_key,
                 finish_payload=dict(end_km=end_km, end_fuel=remaining))
             first = trip.start['start_key'] == key('real-start-1')

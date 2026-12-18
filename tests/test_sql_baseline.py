@@ -42,6 +42,18 @@ def test_baseline_matches_independent_catalog(runtime):
         actual = catalog(conn, runtime.schema)
     actual['constraints'] = [r for r in actual['constraints']
                              if r[1] not in {runner.SCHEMA_MARKER, runner.ACL_MARKER, runner.HISTORY_MARKER}]
+    # Эталон 55/56 остаётся неизменным. В новой схеме расстояние есть только в представлениях.
+    expected['columns'] = [r for r in expected['columns'] if (r[0], r[2]) != ('rentals', 'distance_km')]
+    for row in expected['functions']:
+        if row[0] == 'record_entity_audit':
+            row[2] = row[2].replace("'end_km','distance_km','start_fuel'", "'end_km','start_fuel'")
+    expected['column_acl'] = [r for r in expected['column_acl'] if r[:2] != ['rentals', 'distance_km']]
+    for row in expected['constraints']:
+        if row[:2] == ['rentals', 'rentals_check']:
+            row[3] = row[3].replace('distance_km, ', '').replace(' AND (distance_km = (end_km - start_km))', '')
+    for row in expected['views']:
+        if row[0] == 'v_rental_details':
+            row[1] = row[1].replace('r.distance_km,', '(r.end_km - r.start_km) AS distance_km,')
     for section in expected:
         assert actual[section] == expected[section], section
 
@@ -118,7 +130,7 @@ def test_acl_failure_is_not_ready_and_can_resume(empty_schema, tmp_path, monkeyp
     original_acl = runner.ACL_FILE
     original_releases = runner.ACL_RELEASES
     monkeypatch.setattr(runner, 'ACL_FILE', str(failed_acl))
-    monkeypatch.setattr(runner, 'ACL_RELEASES', ((runner.ACL_VERSION, runner.file_checksum(str(failed_acl))),))
+    monkeypatch.setattr(runner, 'ACL_RELEASES', (*original_releases[:-1], (runner.ACL_VERSION, runner.file_checksum(str(failed_acl)))))
     monkeypatch.delenv('PGOPTIONS')
     with pytest.raises(psycopg.errors.DivisionByZero):
         prepare_database(empty_schema.schema, empty_schema.password)
@@ -135,7 +147,7 @@ def test_acl_failure_is_not_ready_and_can_resume(empty_schema, tmp_path, monkeyp
 
 @pytest.mark.parametrize('damage', [
     "DELETE FROM schema_migrations WHERE version='baseline_v1'",
-    "DELETE FROM schema_migrations WHERE version='backend_acl_v1'",
+    "DELETE FROM schema_migrations WHERE version='backend_acl_v2'",
     'TRUNCATE schema_migrations', 'DROP TABLE schema_migrations',
     'ALTER TABLE users DROP CONSTRAINT baseline_v1_installed',
     'ALTER TABLE users DROP CONSTRAINT backend_acl_v1_installed',

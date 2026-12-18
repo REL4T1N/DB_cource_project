@@ -1,6 +1,22 @@
 import pytest
 
 
+def test_distance_is_derived_in_both_views(check):
+    assert check("""
+        SELECT count(*) FROM pg_attribute WHERE attrelid='rentals'::regclass
+            AND attname='distance_km' AND NOT attisdropped;
+        SELECT distance_km FROM v_rental_details WHERE id=1;
+        INSERT INTO rentals(user_id,vehicle_id,tariff_id,start_time,status,start_km,start_fuel,
+            billing_mode,unit_rate,start_key,start_payload)
+        VALUES(1,1,1,now(),'active',60,50,'km',10,gen_random_uuid(),'{}');
+        SELECT distance_km IS NULL FROM v_rental_cards WHERE status='active';
+        UPDATE rentals SET end_time=start_time, status='completed', end_km=start_km,
+            end_fuel=50, price=0, finish_key=gen_random_uuid(), finish_payload='{}'
+            WHERE status='active';
+        SELECT distance_km FROM v_rental_cards WHERE start_km=60;
+    """).splitlines() == ['0', '20', 't', '0']
+
+
 def test_baseline_service_is_enabled_by_default(check):
     assert check("INSERT INTO services(name,price) VALUES ('Кресло',80); "
                  "SELECT id,name,price,enabled FROM services;", controls=False)=="1|Кресло|80.00|t"

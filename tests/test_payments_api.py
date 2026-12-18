@@ -252,9 +252,9 @@ def test_debt_report_aggregates_control_history_and_orders_equal_debts_by_id(dep
     ws = SimpleNamespace(settings=deployment)
     db(ws, (Path(__file__).parent / 'control.sql').read_text(encoding='utf-8'))
     db(ws, "UPDATE payments SET status='failed'")
-    db(ws, '''INSERT INTO rentals(user_id,vehicle_id,tariff_id,start_time,end_time,status,start_km,end_km,distance_km,
+    db(ws, '''INSERT INTO rentals(user_id,vehicle_id,tariff_id,start_time,end_time,status,start_km,end_km,
         start_fuel,end_fuel,billing_mode,unit_rate,price,start_key,finish_key,start_payload,finish_payload)
-        SELECT 2,vehicle_id,tariff_id,start_time,end_time,status,start_km,end_km,distance_km,
+        SELECT 2,vehicle_id,tariff_id,start_time,end_time,status,start_km,end_km,
                start_fuel,end_fuel,billing_mode,unit_rate,1100,gen_random_uuid(),gen_random_uuid(),start_payload,finish_payload
         FROM rentals WHERE id=1''')
     admin = account_data()
