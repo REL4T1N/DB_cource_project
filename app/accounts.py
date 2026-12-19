@@ -1,4 +1,3 @@
-"""Account services over SQL-owned tables."""
 import re
 
 from sqlalchemy import Date, cast, func, insert, null, select
@@ -18,11 +17,12 @@ def account_conflict(error):
 
 
 def account_values(session, request, password_hash):
-    """Keep PostgreSQL normalization and its clock after API validation."""
+    """Сохраняет нормализацию PostgreSQL и часы БД после проверки входных данных API."""
     name, email, today = session.execute(select(
         func.btrim(request.full_name), func.lower(func.btrim(request.email)),
         cast(func.timezone('Europe/Moscow', func.clock_timestamp()), Date),
     )).one()
+
     invalid = next((field for field, valid in (
         ('full_name', bool(name)),
         ('birth_date', request.birth_date is not None and request.birth_date < today),
@@ -31,29 +31,29 @@ def account_values(session, request, password_hash):
         ('email', bool(email) and email.find('@') >= 1),
         ('password', isinstance(password_hash, str) and password_hash.startswith('$argon2id$')),
     ) if not valid), None)
+
     if invalid:
-        # Match the SQL validation response, without echoing any input.
         raise ApiError(422, 'VALIDATION_ERROR', errors=[{
             'loc': ['body', invalid], 'type': 'value_error', 'msg': 'Invalid account value'}])
     return dict(full_name=name, birth_date=request.birth_date, phone=request.phone,
+
                 email=email, password_hash=password_hash)
 
 
 def register_client(session, request, password_hash):
-    # Role and status come from SQL defaults. The backend cannot INSERT those columns.
-    # ORM DML keeps unset nullable review fields out of INSERT as well; the
-    # backend has no write privileges on those fields.
+    # Роль и статус задают значения SQL по умолчанию; backend не имеет права вставлять эти столбцы.
+    # Незаданные поля проверки также исключаются из INSERT:
+    # у backend нет прав на запись в них.
     row = session.execute(insert(User).values(**account_values(session, request, password_hash))
                           .returning(User.id, User.role, User.verification_status)).mappings().one()
     return dict(row)
 
 
 def provision_admin(session, request, password_hash):
-    """Operator-only insert; a conflict never updates an existing account."""
     values = account_values(session, request, password_hash)
     try:
         with session.begin_nested():
-            # SQL NULL is explicit: the ORM must not substitute the pending default.
+            # NULL не позволяет ORM подставить значение pending по умолчанию.
             user = User(**values, role='admin', verification_status=null())
             session.add(user)
             session.flush()
@@ -61,10 +61,12 @@ def provision_admin(session, request, password_hash):
     except IntegrityError as error:
         if not account_conflict(error):
             raise
+
     existing = session.scalars(select(User).where(User.email == values['email'])
                                .with_for_update().execution_options(populate_existing=True)).first()
     if existing is not None and existing.role == 'admin' and existing.phone == values['phone']:
         return {'id': existing.id, 'created': False}
+
     raise ApiError(409, 'ACCOUNT_EXISTS')
 
 

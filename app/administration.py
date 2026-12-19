@@ -1,4 +1,3 @@
-"""ORM document review and client access changes."""
 from app.accounts import next_action
 from app.client_blocking import set_client_block
 from app.transactions import run_operation

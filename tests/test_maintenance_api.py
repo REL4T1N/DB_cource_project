@@ -1,4 +1,3 @@
-"""TB07: administrative maintenance, fuel boundaries, replay, locks and rollback on real PostgreSQL."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
@@ -8,8 +7,8 @@ from psycopg import sql
 import pytest
 
 from scripts.manage_db import prepare_database
-from test_administration import deployment, workspace
-from test_rentals_api import db, fleet, start
+from test_administration import deployment as deployment, workspace as workspace
+from test_rentals_api import db, fleet as fleet, start
 from test_finish_api import finish, state
 from test_verifications import wait_for_lock
 
@@ -90,7 +89,7 @@ def test_manual_open_close_replays_after_new_job_preserve_original_results(fleet
         result = open_job(ws, key=key, **changes)
         assert result.status_code == 409 and result.json()['code'] == 'KEY_REUSED'
     assert open_job(ws).json()['code'] == 'VEHICLE_UNAVAILABLE'
-    # Opening and closing have independent UUID scopes: the same UUID is valid for both.
+    # Области UUID открытия и закрытия независимы: один UUID допустим для обеих операций.
     closed = close_job(ws, job_id, key=key).json()
     assert closed['vehicle_status'] == 'available'
     assert close_job(ws, job_id).json()['code'] == 'ALREADY_CLOSED'

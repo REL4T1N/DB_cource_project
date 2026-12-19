@@ -1,4 +1,3 @@
-"""Interactive operator command. Operator credentials are never inherited by HTTP."""
 import getpass
 from dataclasses import replace
 import sys
@@ -19,7 +18,6 @@ from scripts.manage_db import OWNER
 
 
 def provision_admin(settings, account, operator_user, operator_password):
-    # This factory never enters HTTP state and never inherits the backend LOGIN.
     factory = make_session_factory(replace(settings, user=operator_user, password=operator_password),
                                    poolclass=NullPool)
     password_hash = hash_password(account.password.get_secret_value())
@@ -43,7 +41,7 @@ def main():
         settings = Settings.from_env()
         fields = {"full_name": input("Full name: "), "birth_date": input("Birth date (YYYY-MM-DD): "),
                   "phone": input("Phone: "), "email": input("Email: ")}
-        # Refuse insecure getpass fallback rather than echo a secret on an unsuitable terminal.
+        # Отказываем, если getpass не может скрыть ввод..
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             password = getpass.getpass("Account password: ")

@@ -1,4 +1,3 @@
-"""Owner-scoped rental cards over mapped tables in one database snapshot."""
 from sqlalchemy import Text, cast, func, literal, select, true
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 
@@ -8,14 +7,13 @@ from app.orm import Payment, Rental, RentalService, Service, User, Vehicle
 
 
 def cards(user):
-    # Separate aggregates prevent multiplication of services and payment attempts.
-    # JSON money uses strings to avoid a Decimal -> float round trip in psycopg.
     services = select(func.coalesce(func.jsonb_agg(aggregate_order_by(
         func.jsonb_build_object('id', Service.id, 'name', Service.name,
                                'price', cast(RentalService.unit_price, Text)), Service.id)),
         literal([], type_=JSONB)).label('services')).select_from(RentalService)\
         .join(Service, Service.id == RentalService.service_id)\
         .where(RentalService.rental_id == Rental.id).correlate(Rental).lateral('service_totals')
+
     payments = select(
         func.coalesce(func.sum(Payment.amount).filter(Payment.status == 'succeeded'), 0).label('paid'),
         func.count().label('payment_attempts'),
@@ -24,7 +22,7 @@ def cards(user):
             'attempted_at', Payment.attempted_at), Payment.attempted_at, Payment.id)),
             literal([], type_=JSONB)).label('payment_history'))\
         .where(Payment.rental_id == Rental.id).correlate(Rental).lateral('payment_totals')
-    # Explicit public fields exclude idempotency keys and normalized request payloads.
+
     statement = select(Rental.id, Rental.user_id, Rental.vehicle_id, Rental.tariff_id,
         User.full_name, Vehicle.license_plate_number, Rental.status, Rental.start_time,
         Rental.end_time, Rental.start_km, Rental.end_km,
@@ -35,6 +33,7 @@ def cards(user):
         func.greatest(func.coalesce(Rental.price, 0) - payments.c.paid, 0).label('debt'))\
         .join(User, User.id == Rental.user_id).join(Vehicle, Vehicle.id == Rental.vehicle_id)\
         .outerjoin(services, true()).outerjoin(payments, true())
+
     if user['role'] != 'admin':
         statement = statement.where(Rental.user_id == user['id'])
     return statement

@@ -1,4 +1,3 @@
--- Расстояние уже вычисляется в v_rental_details. Для возврата остаются шесть полей.
 ALTER TABLE rentals
     DROP CONSTRAINT rentals_check,
     DROP COLUMN distance_km,

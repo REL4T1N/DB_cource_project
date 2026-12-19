@@ -1,4 +1,3 @@
-"""Readiness and committed business operations use the restricted LOGIN."""
 import json
 import time
 from decimal import Decimal
@@ -19,7 +18,6 @@ def is_ready(settings):
         with psycopg.connect(**settings.connection_kwargs(), autocommit=True) as conn:
             return database_state(conn, settings.schema) == 'baseline'
     except (psycopg.Error, MigrationStateError):
-        # A readiness response must not expose SQL, credentials or connection details.
         return False
 
 
@@ -42,9 +40,10 @@ FUNCTION_CONFLICTS = {
 
 
 def call_function(settings, name, parameters):
-    """Call a retained SQL report; retry only transactions PostgreSQL aborted."""
+    """Вызывает сохранённое состояние, повторяет отменённые транзакции."""
     if name not in {'report_monthly_revenue', 'report_current_debts', 'report_analytics'}:
         raise ValueError('Only retained SQL reports may use this entry point')
+
     statement = sql.SQL("SELECT * FROM {}.{}({})").format(
         sql.Identifier(settings.schema), sql.Identifier(name),
         sql.SQL(",").join(sql.Placeholder() for _ in parameters))

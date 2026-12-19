@@ -1,4 +1,3 @@
-"""Phase 2: reject historical installations without changing any deployment state."""
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -17,15 +16,15 @@ import pytest
 from app.main import create_app
 import scripts.migrate as runner
 from schema_catalog import catalog
-from test_runtime import runtime
-from test_sql_baseline import empty_schema
+from test_runtime import runtime as runtime
+from test_sql_baseline import empty_schema as empty_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 HISTORICAL_VERSIONS = json.loads((ROOT / 'tests/reference_55_56/manifest.json').read_text())['required_versions']
 
 
 def snapshot(conn, schema, *, deployment=True):
-    """Full values, sequence state, objects, ACL and cluster deployment configuration."""
+    """Полные значения, состояния последовательностей, объекты, ACL и конфигурация развёртывания кластера."""
     result = {'catalog': catalog(conn, schema)}
     for name, kind in conn.execute("""SELECT relname,relkind FROM pg_class
             WHERE relnamespace=%s::regnamespace AND relkind IN ('r','m','S') ORDER BY 1""", (schema,)):
@@ -37,7 +36,7 @@ def snapshot(conn, schema, *, deployment=True):
                                         .format(relation)).fetchall()
     if not deployment:
         return result
-    # Hash secret-bearing role state so failures cannot print even password hashes.
+    # Хешируем состояние ролей с секретами, чтобы сбой не вывел даже хеши паролей.
     roles = conn.execute("""SELECT to_jsonb(r)::text FROM pg_authid r WHERE rolname IN
         ('carsharing_owner','carsharing_api','carsharing_backend') ORDER BY rolname""").fetchall()
     result['credentials'] = sha256(repr(roles).encode()).hexdigest()
@@ -48,7 +47,7 @@ def snapshot(conn, schema, *, deployment=True):
 
 @pytest.fixture
 def historical(empty_schema):
-    """Minimal test-owned history; never load the equivalence snapshot to install an old DB."""
+    """Минимальная тестовая история; эталон эквивалентности не используется для установки старой БД."""
     with psycopg.connect() as conn:
         conn.execute('''CREATE TABLE users(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             email text, CONSTRAINT orm_cutover_55 CHECK (id IS NOT NULL));
@@ -103,7 +102,7 @@ def test_setup_and_migrate_reject_history_without_writes(historical, runtime, mo
         if state == 'no_ledger':
             conn.execute('DROP TABLE schema_migrations')
         before = snapshot(conn, historical.schema)
-        # A refusal must happen before opening baseline, seed, or any other SQL file.
+        # Отказ должен произойти до открытия baseline, данных наполнения или других SQL-файлов.
         original_sql = runner.SQL
         monkeypatch.setattr(runner, 'SQL', tmp_path / 'absent-sql')
         for _ in range(2):
@@ -128,7 +127,7 @@ def test_setup_and_migrate_reject_history_without_writes(historical, runtime, mo
 
 
 def test_separate_clean_install_login_and_repeats_leave_old_schema_untouched(historical, monkeypatch, tmp_path):
-    """Ship/install with no legacy module, historical SQL or reference artifacts available."""
+    """Установка без старого модуля, исторического SQL и эталонных артефактов."""
     for directory in ('scripts', 'app'):
         shutil.copytree(ROOT / directory, tmp_path / directory,
                         ignore=shutil.ignore_patterns('__pycache__'))

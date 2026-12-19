@@ -16,7 +16,7 @@ def get_reports(request: Request):
 
 
 def report_access(report_id: PositiveId, user: Annotated[dict, Depends(admin_user)]):
-    # Check authorization and the supported ID before validating report-specific parameters.
+    # Доступ пользователя проверяются до параметров конкретного отчёта.
     if report_id not in range(1, 10):
         raise ApiError(404, 'NOT_FOUND')
     return user
@@ -38,6 +38,8 @@ def report(report_id: PositiveId, user: Annotated[dict, Depends(report_access)],
         errors.append({'loc':('query','min_rentals'),'type':'extra_forbidden','msg':'Only report 2 accepts min_rentals'})
     if errors:
         raise RequestValidationError(errors)
-    if report_id == 4: return reports.revenue(user['id'], query)
-    if report_id == 9: return reports.debts(user['id'])
+    if report_id == 4:
+        return reports.revenue(user['id'], query)
+    if report_id == 9:
+        return reports.debts(user['id'])
     return reports.analytics(user['id'], report_id, query)

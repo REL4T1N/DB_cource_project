@@ -1,4 +1,3 @@
-"""TB01: HTTP readiness and deployment against a real, isolated PostgreSQL schema."""
 from dataclasses import replace
 import os
 import secrets

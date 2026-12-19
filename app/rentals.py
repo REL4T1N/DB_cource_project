@@ -1,4 +1,3 @@
-"""ORM catalog/history reads and committed rental/payment commands."""
 
 from app.fleet_queries import available_vehicles
 from app.rental_start import run_start_rental

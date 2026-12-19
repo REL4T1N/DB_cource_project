@@ -2,8 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timedelta,timezone
 from uuid import uuid4
 import pytest
-from test_administration import deployment,workspace,account_data,login_headers
-from test_rentals_api import fleet,db,start
+from test_administration import deployment as deployment,workspace as workspace,account_data,login_headers
+from test_rentals_api import fleet as fleet,db,start
 from test_finish_api import finish,state
 
 def data(**changes):
@@ -121,7 +121,7 @@ def test_exact_valid_until_boundary_with_frozen_database_clock(fleet):
     promo=create(ws,valid_from=(cutoff-timedelta(days=1)).isoformat(),valid_until=cutoff.isoformat())
     assert assign(ws,promo).status_code==201
     db(ws,"UPDATE user_promocodes SET assigned_at=%s",(cutoff-timedelta(minutes=1),))
-    # Freeze only the clock read in the isolated test schema; retain the production comparison.
+    # Фиксируем только чтение часов в тестовой схеме; сравнение из рабочего кода сохраняется.
     engine = ws.client.app.state.rentals.session_factory.kw['bind']
     @event.listens_for(engine, 'before_cursor_execute', retval=True)
     def fixed_start_time(conn, cursor, statement, params, context, many):

@@ -1,4 +1,3 @@
-"""Fleet read projections and snapshot-consistent pagination over ORM selects."""
 from sqlalchemy import Text, cast, func, select, true
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
@@ -30,11 +29,12 @@ def page(session, statement, query, *, reverse_tie=False):
 
 
 def available_vehicles(session, query):
-    # Decimal strings keep tariff precision through JSON decoding and API serialization.
+    # Строки сохраняют точность Decimal при чтении JSON.
     tariffs = select(func.jsonb_agg(aggregate_order_by(func.jsonb_build_object(
         'id', Tariff.id, 'name', Tariff.name, 'billing_mode', Tariff.billing_mode,
         'unit_rate', cast(Tariff.unit_rate, Text), 'currency', 'RUB'), Tariff.id)))\
         .where(Tariff.enabled).scalar_subquery()
+
     statement = select(Vehicle.id, Brand.name.label('brand'), Model.name.label('model'),
         Vehicle.license_plate_number, Vehicle.fuel_level, tariffs.label('tariffs'), Vehicle.model_id,
         Model.brand_id, Vehicle.fuel_type, Vehicle.kilometrage).join(Model, Model.id == Vehicle.model_id)\
@@ -44,6 +44,7 @@ def available_vehicles(session, query):
             ~select(Maintenance.id).where(Maintenance.vehicle_id == Vehicle.id,
                                          Maintenance.closed_at.is_(None)).exists(),
             ~select(Rental.id).where(Rental.vehicle_id == Vehicle.id, Rental.status == 'active').exists())
+
     for column, value in ((Model.brand_id, query.brand_id), (Vehicle.model_id, query.model_id),
                           (Vehicle.fuel_type, query.fuel_type)):
         if value is not None:

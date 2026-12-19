@@ -22,9 +22,9 @@ from migrate import migrate
 from migrate import BASELINE_VERSION, MIGRATIONS
 from app.orm import Vehicle, Maintenance
 from scripts.orm_db import operator_session
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_rentals_api import db
-from test_vehicles_api import garage, create_vehicle
+from test_vehicles_api import garage as garage, create_vehicle
 
 
 def test_import_commit_rollback_and_repeat_migration(tmp_path, monkeypatch):

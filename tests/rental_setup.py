@@ -1,4 +1,3 @@
-"""Shared data for Python rental contracts (no legacy commands)."""
 SETUP = """
 UPDATE users SET verification_status='verified' WHERE id=2;
 INSERT INTO driving_licenses(user_id,driving_license_id,issue_date,expiration_date)

@@ -1,4 +1,3 @@
-"""ORM blocking: commit failures, identity refresh and audit context lifetime."""
 import psycopg
 from psycopg import sql
 import pytest
@@ -10,7 +9,7 @@ from app.errors import ApiError
 from app.orm import User
 from app.schemas import BlockClientRequest, UnblockClientRequest
 from app.transactions import make_session_factory, operation
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_blocking_api import block, unblock, profile, state
 from test_verifications import user_audit
 from scripts.manage_db import prepare_database

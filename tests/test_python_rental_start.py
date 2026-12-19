@@ -1,4 +1,3 @@
-"""Scenario tests against real migrations; independent business expectations."""
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier, Event
@@ -36,7 +35,7 @@ def execute(settings, statement, params=None):
 
 
 def state(settings):
-    # Compare complete rows, including audit data, rather than only counts.
+    # Сравниваем полные строки вместе с аудитом, а не только их количество.
     return {table: execute(settings, f'SELECT * FROM {table} ORDER BY 1,2')
             for table in ('rentals', 'rental_services', 'user_promocodes', 'vehicles', 'payments', 'audit_log')}
 
@@ -70,7 +69,6 @@ def test_success_snapshots_audit_and_replay(rental_database):
     assert {(r['entity'], r['action']) for r in audit} == {('rentals', 'INSERT'), ('vehicles', 'UPDATE')}
     assert call(factory, key, service_ids=[1, 2], promo_code='SALE') == result
     assert state(settings) == saved
-    # Finish through Python, then change every live input.
     run_finish_rental(factory, 2, result['rental_id'], 60, 50, uuid4())
     execute(settings, """UPDATE tariffs SET unit_rate=99,billing_mode='km',enabled=false;
         UPDATE services SET price=999,enabled=false;
@@ -153,7 +151,7 @@ def test_active_rental_and_consumed_promocode(rental_database):
         call(factory, uuid4())
     assert error.value.code == 'INVALID_PROMOCODE'
     assert state(settings) == saved
-    # NULL services and a space-only promo normalize to [] and NULL.
+    # NULL вместо услуг и промокод из пробелов нормализуются в [] и NULL.
     second = call(factory, uuid4(), service_ids=None, promo_code='   ')
     assert second['discount_pct'] == 0 and second['service_snapshots'] == []
 
@@ -187,7 +185,7 @@ def test_two_sessions_compete_for_one_vehicle_and_refresh_cached_rows(rental_dat
     def compete(actor):
         try:
             with operation(factory, actor) as session:
-                # Force identity-map reuse, including on the losing Session.
+                # Принудительно используем прежнюю карту идентичности, включая проигравшую Session.
                 cached = session.get(Vehicle, 1)
                 user = session.get(User, actor)
                 assert cached.status == 'available' and user.role == 'client'
@@ -244,7 +242,7 @@ def test_moscow_date_boundaries_and_empty_options(rental_database, license_dates
         session.execute(text("SET LOCAL TIME ZONE 'Pacific/Honolulu'"))
         session.execute(text("""UPDATE users SET birth_date=(clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date-interval '18 years' WHERE id=2;
             UPDATE vehicles SET fuel_level=15;"""))
-        # Static expressions above cover both inclusive license endpoints.
+        # Выражения выше проверяют включительность обеих границ срока прав.
         session.execute(text(f"""WITH d AS (SELECT (clock_timestamp() AT TIME ZONE 'Europe/Moscow')::date AS today)
             UPDATE driving_licenses SET (issue_date,expiration_date)=(SELECT {license_dates} FROM d)"""))
         result = start_rental(session, 2, 1, 1, None, ' ', uuid4())
@@ -255,8 +253,8 @@ def test_moscow_date_boundaries_and_empty_options(rental_database, license_dates
 
 def test_unicode_promocode_normalization_and_replay(rental_database):
     factory, settings = rental_database
-    # Python str.upper() and the database collation disagree on some Unicode.
-    # The request payload must retain SQL's normalization for existing keys.
+    # Python str.upper() и правила регистра БД расходятся для некоторых символов Unicode.
+    # Для существующих ключей тело запроса должно сохранять нормализацию SQL.
     execute(settings, "UPDATE promocodes SET code=upper('straße')")
     key = uuid4()
     result = call(factory, key, promo_code=' straße ')
@@ -275,8 +273,8 @@ RETRY_CONFLICTS = [
 
 
 def install_conflict_probe(settings, sqlstate, constraint, failures):
-    # A real database error at the final write; sequence increments survive rollback.
-    # All interpolated values are constants supplied by the test parametrization.
+    # Реальная ошибка БД при последней записи; последовательность переживает откат.
+    # Все подставляемые значения — константы параметризации теста.
     execute(settings, f"""CREATE SEQUENCE retry_probe;
         CREATE FUNCTION retry_car() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -330,7 +328,7 @@ def test_retry_exhaustion_rolls_back_all_attempts(rental_database, sqlstate, con
 
 def test_unrelated_unique_constraint_propagates_without_retry(rental_database):
     factory, settings = rental_database
-    # Cause a genuine services_name_key violation, rather than a configured mock.
+    # Вызываем настоящее нарушение services_name_key, не подменяя его заглушкой.
     execute(settings, """CREATE SEQUENCE retry_probe;
         CREATE FUNCTION duplicate_service() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -384,7 +382,7 @@ def test_catalog_is_refreshed_after_waiting_for_share_lock(rental_database):
                     break
                 assert time.monotonic() < deadline, 'start never waited for tariff lock'
                 time.sleep(0.01)
-            # Commit the catalogue change while start is waiting on FOR SHARE.
+            # Фиксируем изменение каталога, пока старт ждёт FOR SHARE.
         result = future.result(timeout=10)
     assert isinstance(result, ApiError) and result.code == 'TARIFF_UNAVAILABLE'
     assert state(settings) == before

@@ -1,4 +1,3 @@
-"""Public errors contain codes and validation locations, never request values or SQL."""
 import json
 
 from fastapi.exceptions import RequestValidationError
@@ -71,8 +70,10 @@ def install_error_handlers(app):
             except (ValueError, AttributeError):
                 pass
             return JSONResponse(status_code=business_codes[code], content=content)
+
         if error.sqlstate == "P0001" and error.diag.message_primary == "FORBIDDEN":
             return JSONResponse(status_code=403, content={"code": "FORBIDDEN"})
+
         if error.sqlstate == "P0001" and error.diag.message_primary == "INVALID_QUERY":
             content = {"code": "VALIDATION_ERROR", "errors": [
                 {"loc": ["query"], "type": "value_error", "msg": "Invalid query value"}]}
@@ -83,8 +84,10 @@ def install_error_handlers(app):
             except (ValueError, AttributeError):
                 pass
             return JSONResponse(status_code=422, content=content)
+
         if error.sqlstate == "P0001" and error.diag.message_primary == "ACCOUNT_EXISTS":
             return JSONResponse(status_code=409, content={"code": "ACCOUNT_EXISTS"})
+
         if error.sqlstate == "P0001" and error.diag.message_primary == "INVALID_ACCOUNT":
             content = {"code": "VALIDATION_ERROR", "errors": [
                 {"loc": ["body"], "type": "value_error", "msg": "Invalid account value"}]}
@@ -96,4 +99,5 @@ def install_error_handlers(app):
             except (ValueError, AttributeError):
                 pass
             return JSONResponse(status_code=422, content=content)
+
         return JSONResponse(status_code=500, content={"code": "INTERNAL_ERROR"})

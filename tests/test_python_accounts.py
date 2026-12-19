@@ -1,4 +1,3 @@
-"""Phase 1: account cutover, commit failures and anonymous transaction context."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from threading import Barrier
@@ -21,7 +20,7 @@ from scripts.create_admin import provision_admin
 from scripts.manage_db import prepare_database
 from baseline_setup import populated_baseline
 from test_administration import account_data, operator
-from test_auth import auth, auth_settings, login, payload, register
+from test_auth import auth, auth_settings as auth_settings, login, payload, register
 
 
 @pytest.fixture
@@ -97,8 +96,8 @@ def test_service_preserves_postgresql_space_and_unicode_normalization(auth_setti
     try:
         accounts = Accounts(auth_settings, factory)
         data = payload()
-        # Bypass HTTP normalization as the old Accounts service allowed. btrim
-        # removes ASCII spaces; Python strip would also discard these NBSPs.
+        # Проверяем прямой вызов без нормализации HTTP: btrim удаляет только обычные пробелы,
+        # а Python strip удалил бы и эти неразрывные пробелы.
         request = SimpleNamespace(full_name=' \u00a0Анна\u00a0 ', birth_date=date(2001, 4, 12),
                                   phone=data['phone'], email=' ' + data['email'].upper() + ' ')
         result = accounts.register(request, hash_password(data['password']))
@@ -184,13 +183,13 @@ def test_populated_baseline_repeats_preserve_accounts_history_and_acl(auth_setti
 @pytest.mark.parametrize('state,failures,attempts', [
     ('40001', 1, 2), ('40P01', 1, 2),
     ('40001', 99, 3), ('40P01', 99, 3),
-    ('23505', 99, 1),  # An unexpected unique constraint stays a technical error.
+    ('23505', 99, 1),  # Неожиданное нарушение уникальности остаётся технической ошибкой.
 ])
 def test_anonymous_retries_whole_transaction_after_commit_conflict(
         orm_database, state, failures, attempts):
     factory, settings = orm_database
-    # Sequence values survive rollback, exposing exactly how many whole
-    # transactions reached the deferred trigger at COMMIT.
+    # Значения последовательности переживают откат и показывают число полных
+    # транзакций, дошедших до отложенного триггера при COMMIT.
     with factory.begin() as session:
         session.execute(text(f'SET LOCAL search_path={settings.schema},pg_catalog,pg_temp'))
         session.execute(text(f"""CREATE SEQUENCE account_retry_probe;

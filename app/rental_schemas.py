@@ -1,4 +1,3 @@
-"""HTTP contracts for the available catalog and a client's rental history."""
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Generic, Literal, TypeVar

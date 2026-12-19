@@ -1,8 +1,3 @@
-"""Mappings of existing SQL-owned tables. This metadata is never used for DDL.
-
-SCHEMA is translated by the engine to Settings.schema. Domain columns use their
-underlying Python-compatible SQL types; domain checks remain owned by PostgreSQL.
-"""
 from sqlalchemy import (
     BigInteger, Boolean, Column, Date, DateTime, ForeignKey, ForeignKeyConstraint,
     Identity, Integer, MetaData, Numeric, SmallInteger, Text,

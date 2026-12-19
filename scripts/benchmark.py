@@ -1,4 +1,3 @@
-"""Изолированный воспроизводимый замер; рабочие схемы не читаются и не меняются."""
 import argparse
 import json
 import os
@@ -18,8 +17,7 @@ from scripts.generate_data import generate
 from scripts.migrate import BASELINE_FILES, BASELINE_VERSION, MIGRATIONS, expected_checksums, read_sql
 
 READ_INDEX_FILE = 'baseline/03_indexes.sql'
-# This deliberately incomplete schema is private to the benchmark. No installer
-# option can omit indexes, and no completed versions/ACL are recorded here.
+# Намеренно неполная схема используется только замером.
 BENCHMARK_FILES = tuple(f for f in BASELINE_FILES if f != READ_INDEX_FILE) + tuple(f for _, f in MIGRATIONS)
 
 
@@ -31,7 +29,7 @@ def benchmark(output):
     run(f'CREATE SCHEMA {schema};')
     try:
         os.environ['PGOPTIONS'] = ((old_options or '') + f' -c search_path={schema} -c timezone=Europe/Moscow').strip()
-        # Only the three measured reading indexes are omitted. Integrity stays on.
+        # Исключены только три измеряемых индекса чтения.
         run('BEGIN;\n' + '\n'.join(read_sql(f) for f in BENCHMARK_FILES) + '\nCOMMIT;')
         statements = 0
         def count_statement(conn, cursor, statement, params, context, many):
@@ -67,7 +65,7 @@ def benchmark(output):
             run('\n'.join(f'ANALYZE {t};' for t in tables))
             for i, query in enumerate(queries, 1):
                 query = query.replace('EXPLAIN (ANALYZE, BUFFERS)', 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)')
-                run(query, variables=params, tuples=True)  # одинаковый прогрев
+                run(query, variables=params, tuples=True)
                 for repeat in range(1, 4):
                     plan = json.loads(run(query, variables=params, tuples=True))
                     (output / f'{phase}_{i}_{repeat}.json').write_text(json.dumps(plan, indent=2) + '\n')

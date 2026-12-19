@@ -1,6 +1,6 @@
 import pytest
-from test_administration import deployment, workspace
-from test_rentals_api import fleet, db, start
+from test_administration import deployment as deployment, workspace as workspace
+from test_rentals_api import fleet as fleet, db, start
 from test_finish_api import finish, state
 
 @pytest.mark.parametrize('collection,price', [('tariffs','unit_rate'),('services','price')])

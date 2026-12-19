@@ -1,4 +1,3 @@
-"""Columns exposed by the SQL-owned row-lock projections in migration 41."""
 from sqlalchemy import Column, MetaData, Table, select
 
 from app.orm import Base, SCHEMA

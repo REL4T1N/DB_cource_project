@@ -1,4 +1,3 @@
-"""Administrative ORM reads and transactional maintenance operations."""
 from app.maintenance_operations import run_open_maintenance, run_close_maintenance
 from app import maintenance_queries
 from app.transactions import run_operation

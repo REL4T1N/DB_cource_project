@@ -1,4 +1,3 @@
-"""Promocode CRUD and one-time assignment in the caller's ORM transaction."""
 from sqlalchemy import func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
@@ -28,7 +27,6 @@ def save(session, actor_id, entry_id, changes):
     if entry_id is None:
         session.add(row)
     session.flush()
-    # Return the database timezone representation, including on INSERT/PATCH.
     session.refresh(row)
     return values(row)
 
@@ -51,11 +49,10 @@ def assign(session, actor_id, recipient_id, promo_id):
     admin(session, actor_id)
     if recipient.role != 'client':
         raise ApiError(422, 'INVALID_RECIPIENT')
-    # Same order as start: user before assignment/promo. KEY SHARE prevents deletion.
+    # Старт: сначала пользователь, затем промокод. KEY SHARE защищает от удаления.
     if session.scalar(select(Promocode.id).where(Promocode.id == promo_id)
                       .with_for_update(read=True, key_share=True)) is None:
         raise ApiError(404, 'NOT_FOUND')
-    # Omit usage columns entirely: assignment has no INSERT privileges on them.
     row = session.scalars(insert(UserPromocode).values(user_id=recipient_id,
         promocode_id=promo_id, assigned_at=func.clock_timestamp()).returning(UserPromocode)).one()
     return values(row)

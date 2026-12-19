@@ -1,4 +1,3 @@
-"""TB03: real operator CLI, restricted HTTP role, queue filtering and pagination."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import os
@@ -75,7 +74,7 @@ def test_real_cli_creates_admin_with_hidden_passwords_then_login_and_queue(deplo
                            email="  ADMIN." + uuid4().hex + "@EXAMPLE.TEST  ",
                            phone="+7 (901) 123-45-67", password="  Keep these spaces 123!  ")
     user, password = operator()
-    password = password or secrets.token_urlsafe(32)  # Test Compose uses trust on its private network.
+    password = password or secrets.token_urlsafe(32)  # Тестовый Compose использует trust в собственной сети.
     status, transcript, hidden = run_admin_cli(deployment, account, user, password)
     assert status == 0 and "Administrator created" in transcript
     assert hidden == [True, True, True]

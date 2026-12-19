@@ -1,4 +1,3 @@
-"""Offer services; prices are locked by the existing rental-start service."""
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
@@ -62,7 +61,6 @@ def filtered_offers(model, query):
 
 
 def available_services(session, query):
-    # Public catalog always excludes disabled services, including enabled=false.
     return page(session, filtered_offers(Service, query).where(Service.enabled), query,
                 reverse_tie=True)
 

@@ -1,4 +1,3 @@
-"""Portable PostgreSQL catalog fingerprint, independent of baseline source files."""
 import json
 
 

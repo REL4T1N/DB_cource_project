@@ -1,4 +1,3 @@
-"""Final schema, retained SQL and fail-closed migration history on PostgreSQL."""
 
 from fastapi.testclient import TestClient
 import psycopg
@@ -11,7 +10,7 @@ from scripts.manage_db import prepare_database, owner_environment
 from scripts.migrate import ACL_VERSION, BASELINE_VERSION
 from scripts.retired_functions import RETIRED_NAMES
 from scripts.db import ROOT, SQL
-from test_runtime import runtime
+from test_runtime import runtime as runtime
 
 
 def test_packaged_sql_has_no_historical_chain():
@@ -30,7 +29,7 @@ def test_final_function_inventory_and_retained_sql(runtime):
             'prevent_odometer_decrease', 'protect_completed_rental', 'record_entity_audit',
             'verification_audit_state', 'record_verification_audit',
             'report_monthly_revenue', 'report_current_debts', 'report_analytics'}
-    # No hidden legacy route through the generic report caller.
+    # Общий вызов отчётов не должен открывать скрытый путь к старым функциям.
     for name in RETIRED_NAMES:
         with pytest.raises(ValueError, match='Only retained SQL reports'):
             call_function(runtime, name, ())

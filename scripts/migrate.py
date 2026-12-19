@@ -1,4 +1,3 @@
-"""Install the immutable baseline and ordered updates; validate completed history."""
 import psycopg
 from psycopg import sql
 import sys
@@ -25,19 +24,18 @@ SCHEMA_MARKER = 'baseline_v1_installed'
 ACL_MARKER = 'backend_acl_v1_installed'
 HISTORY_VERSION = '0001_migration_history'
 HISTORY_MARKER = 'migration_history_v1_installed'
-# Append releases in order. Never edit a released baseline or migration.
+# Новые выпуски добавляются по порядку.
 MIGRATIONS = (
     (HISTORY_VERSION, 'migrations/0001_migration_history.sql'),
     ('0002_services_enabled', 'migrations/0002_services_enabled.sql'),
     ('0003_derived_distance', 'migrations/0003_derived_distance.sql'),
 )
-BASELINE_DIGEST = 'b161ae47d2ef49d9b03446d5a8d657600cf778deffeaf7944427ea008bdaa045'
-# Current ACL snapshot; append a release only when preserving an existing installation.
+BASELINE_DIGEST = '50b728a611a7484b50b5cbdb84b56c63718965e4cbc048f924b860f2bc336b8d'
 ACL_RELEASES = (('backend_acl_v1', 'b3006d8c06a62f28d4d19d583182f26199a7a331f140133fb13d3254de344e8b'),)
 
 
 class MigrationStateError(RuntimeError):
-    """The schema cannot safely be prepared by this application version."""
+    """Эта версия приложения не может безопасно подготовить схему."""
 
 
 def read_sql(filename):
@@ -79,7 +77,6 @@ def expected_checksums():
 
 
 def inspect_database(conn, schema):
-    """Read only the configured namespace; a missing ledger never means empty."""
     relations = {row[0] for row in conn.execute(
         'SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace', (schema,))}
     routines = {row[0] for row in conn.execute(
@@ -108,7 +105,6 @@ def inspect_database(conn, schema):
             raise MigrationStateError('Unknown migration history; use the matching application version')
         checksums = expected_checksums()
         if HISTORY_MARKER not in markers:
-            # One-time upgrade of a genuine phase 1/2 baseline, never historical 55/56.
             if versions - {BASELINE_VERSION, 'backend_acl_v1'} or (
                     ('backend_acl_v1' in versions) != (ACL_MARKER in markers)):
                 raise MigrationStateError('Incomplete baseline migration history; restore from backup')
@@ -159,14 +155,14 @@ def database_state(conn, schema):
 
 
 def write_history(conn, schema, history):
-    # Catalog comments are readable by the restricted LOGIN without widening ACL.
+    # Комментарии каталога доступны ограниченному LOGIN без расширения ACL.
     conn.execute(sql.SQL('COMMENT ON CONSTRAINT {} ON {}.users IS {}').format(
         sql.Identifier(HISTORY_MARKER), sql.Identifier(schema),
         sql.Literal(json.dumps(history, sort_keys=True, separators=(',', ':')))))
 
 
 def apply_acl(conn, schema):
-    """The caller holds the transaction lock and owns the configured schema."""
+    """Удерживаем блокировку транзакции и владеем заданной схемой."""
     state, history = inspect_database(conn, schema)
     if state not in {'schema_only', 'acl_pending', 'baseline'}:
         raise MigrationStateError('Current ACL requires all schema migrations')

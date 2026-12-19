@@ -1,4 +1,3 @@
-"""Contract checks against a disposable migrated schema, never an application DB."""
 from decimal import Decimal, localcontext
 
 import psycopg
@@ -36,7 +35,7 @@ def test_orm_matches_migrated_schema(orm_database):
                 live = actual[column.name]
                 live_type = live['type']
                 if isinstance(live_type, DOMAIN):
-                    # SQLAlchemy reflects a domain's base type without its typmod.
+                    # SQLAlchemy отражает базовый тип домена без модификатора типа typmod.
                     live_sql_type = session.scalar(text("""
                         SELECT format_type(t.typbasetype,t.typtypmod)
                         FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n
@@ -52,7 +51,7 @@ def test_orm_matches_migrated_schema(orm_database):
                 if column.identity is not None:
                     assert live['identity']['always'] is True
                 if column.server_default is not None and column.identity is None:
-                    # Text literals get ::text casts from the PostgreSQL catalog.
+                    # Каталог PostgreSQL добавляет приведение ::text к текстовым литералам.
                     assert str(column.server_default.arg) == live['default'].removesuffix('::text')
             assert [c.name for c in table.primary_key] == inspector.get_pk_constraint(name, schema=settings.schema)['constrained_columns']
             mapped_unique = {tuple(c.name for c in constraint.columns)
@@ -65,13 +64,13 @@ def test_orm_matches_migrated_schema(orm_database):
                         fk['options'].get('ondelete'), fk['options'].get('onupdate'))
                        for fk in inspector.get_foreign_keys(name, schema=settings.schema)}
             assert mapped_fk == live_fk, name
-            # Exercise qualified SELECTs and psycopg adaptation for all mapped types.
+            # Проверяем SELECT с явной схемой и преобразования psycopg для всех отображённых типов.
             session.scalars(select(next(m.class_ for m in Base.registry.mappers
                                         if m.local_table is table))).all()
         assert isinstance(session.scalars(select(Tariff.unit_rate)).first(), Decimal)
 
 
-# Independent business examples, without the retired SQL calculator.
+# Независимые предметные примеры без удалённого SQL-калькулятора.
 @pytest.mark.parametrize('seconds,km,mode,rate,discount,services,expected', [
     ('0', 99, 'minute', '10', '0', '0', '10.00'),
     ('0.001', 0, 'minute', '10', '0', '0', '10.00'),
@@ -91,7 +90,7 @@ def test_orm_matches_migrated_schema(orm_database):
 def test_price_boundaries( seconds, km, mode, rate, discount, services, expected):
     values = (D(seconds), km, mode, D(rate), D(discount), D(services))
     with localcontext() as context:
-        context.prec = 6  # A caller's precision must not change money results.
+        context.prec = 6  # Точность вызывающего кода не должна менять денежный результат.
         assert calculate_price(*values) == D(expected)
 
 
@@ -154,9 +153,9 @@ def test_operation_commit_rollback_and_local_actor(orm_database):
         with operation(factory, 2) as session:
             car = session.get(Vehicle, vehicle_id)
             car.kilometrage += 1
-            session.flush()  # Includes an audit row, which must also roll back.
+            session.flush()  # Строка аудита также должна откатиться.
             session.add(Service(name='committed by ORM', price=D('2.34')))
-            # Unique violation happens in the exit/commit flush, not in the body.
+            # Нарушение уникальности возникает при flush на выходе/COMMIT, а не внутри блока.
     with operation(factory, 2) as session:
         assert session.get(Vehicle, vehicle_id).kilometrage == before_km + 1
         assert session.scalar(text("SELECT current_setting('app.actor_id')")) == '2'

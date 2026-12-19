@@ -1,4 +1,3 @@
-"""TB02: real HTTP/SQL account flow, concurrent registration and privilege boundaries."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone

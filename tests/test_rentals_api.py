@@ -1,4 +1,3 @@
-"""TB05: real HTTP, restricted PostgreSQL LOGIN, concurrent start and transaction replay."""
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier
@@ -9,7 +8,7 @@ from psycopg import sql
 import pytest
 
 from scripts.manage_db import prepare_database
-from test_administration import account_data, deployment, login_headers, operator, workspace
+from test_administration import account_data, deployment as deployment, login_headers, workspace as workspace
 from test_verifications import document
 
 
@@ -78,7 +77,7 @@ def test_catalog_start_history_card_and_normalized_replay(fleet):
     assert tariffs['total'] == 2 and tariffs['items'][0]['id'] == ws.tariffs[-1]
     services = ws.client.get('/services', headers=ws.client_headers).json()
     assert services['items'][0]['price'] == '123456789012.34'
-    assert business_state(ws) == before  # Catalog reads do not reserve a vehicle.
+    assert business_state(ws) == before  # Чтение каталога не резервирует автомобиль.
     key = uuid4()
     response = start(ws, key=key, service_ids=list(reversed(ws.services)), promo_code='  ')
     assert response.status_code == 201, response.text
@@ -152,7 +151,7 @@ def test_catalog_filters_sorting_disabled_offers_and_no_reservation(fleet):
     assert response.json()['total'] == 3 and response.json()['items'][0]['id'] == ws.vehicles[1]
     assert ws.client.get('/vehicles/available?fuel_type=electric', headers=headers).json()['total'] == 0
     assert ws.client.get('/services?name=VICE%200&sort=-price', headers=headers).json()['total'] == 1
-    assert ws.client.get('/services?name=%25', headers=headers).json()['total'] == 0  # Literal substring.
+    assert ws.client.get('/services?name=%25', headers=headers).json()['total'] == 0  # Поиск подстроки без интерпретации специальных символов.
     db(ws, 'UPDATE services SET enabled=false WHERE id=%s', (ws.services[1],))
     assert ws.client.get('/services', headers=headers).json()['total'] == 1
     assert ws.client.get('/services?enabled=false', headers=headers).json()['total'] == 0
@@ -235,7 +234,7 @@ def test_two_http_clients_compete_at_operation_barrier_without_spending_loser_pr
     original = ws.client.app.state.rentals.start
 
     def synchronized(*args):
-        barrier.wait(timeout=10)  # Both authenticated requests have reached the business operation.
+        barrier.wait(timeout=10)  # Оба авторизованных запроса уже дошли до предметной операции.
         return original(*args)
 
     monkeypatch.setattr(ws.client.app.state.rentals, 'start', synchronized)
@@ -313,7 +312,7 @@ def test_real_transaction_failures_retry_only_allowed_states_and_rollback(fleet,
         VALUES ('RETRY',20,clock_timestamp()-interval '1 day',clock_timestamp()+interval '1 day') RETURNING id""")[0][0]
     db(ws, 'INSERT INTO user_promocodes(user_id,promocode_id,assigned_at) VALUES (%s,%s,clock_timestamp())',
        (ws.regular_id, promo_id))
-    # A sequence survives ROLLBACK and counts attempts; the trigger runs after business writes.
+    # Последовательность переживает ROLLBACK и считает попытки; триггер запускается после предметных записей.
     db(ws, 'CREATE SEQUENCE retry_attempts')
     db(ws, sql.SQL('''CREATE FUNCTION fail_start() RETURNS trigger LANGUAGE plpgsql
         SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -354,7 +353,7 @@ def test_real_transaction_failures_retry_only_allowed_states_and_rollback(fleet,
         assert response.json()['code'] == code
         assert business_state(ws) == before
     db(ws, 'DROP TRIGGER fail_start ON vehicles')
-    # A failed transaction's original key remains usable; a successful one replays.
+    # Исходный ключ после отката пригоден для новой попытки, а после успеха возвращает прежний результат.
     retry = start(ws, key=key, service_ids=ws.services, promo_code='RETRY')
     assert retry.status_code == 201
     if status == 201:

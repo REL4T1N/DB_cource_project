@@ -1,4 +1,3 @@
-"""Fleet ORM preserves deferred rollback, no-op auditing and numeric precision."""
 import psycopg
 from psycopg import sql
 import pytest
@@ -10,8 +9,8 @@ from app.orm import Vehicle
 from app.transactions import operation
 from app.vehicle_schemas import VehicleRequest
 from app.vehicles import Vehicles
-from test_administration import deployment, workspace
-from test_vehicles_api import garage, create_vehicle, patch, vehicle_data
+from test_administration import deployment as deployment, workspace as workspace
+from test_vehicles_api import garage as garage, create_vehicle, patch, vehicle_data
 from test_rentals_api import db
 from test_finish_api import state
 from scripts.manage_db import prepare_database

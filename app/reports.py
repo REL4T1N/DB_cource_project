@@ -1,4 +1,3 @@
-"""Reports read current payments through checked, narrowly granted SQL functions."""
 from app.database import call_function
 
 

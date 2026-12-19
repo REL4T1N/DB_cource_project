@@ -1,4 +1,3 @@
-"""Python return operation; result fields match SQL finish_rental."""
 from decimal import Decimal
 
 from sqlalchemy import func, select, text
@@ -27,24 +26,28 @@ def finish_receipt(session, trip):
 
 
 def finish_rental(session, actor_id, rental_id, end_km, end_fuel, request_key):
-    """Use within operation(); lock client → car → rental and refresh after waits.
+    """Блокировки: клиент → машина → аренда, с обновлением после ожидания.
 
-    Eligibility is deliberately not checked at return. Completed rows and their
-    first payment reconstruct the original receipt, regardless of current debt,
-    car state or subsequent trips. Caller must roll back on every exception.
+    Допуск при возврате не проверяется. Завершённая аренда и платёж восстанавливают
+    результат независимо от долга, состояния машины и последующих поездок.
+    При любом исключении транзакция откатывается.
     """
     client = lock_client(session, actor_id)
     if client is None:
         reject('NOT_FOUND', 'actor_id')
+
     if client.role != 'client':
         reject('FORBIDDEN', 'actor_id')
+
     trip = session.scalar(select(Rental).where(
         Rental.id == rental_id, Rental.user_id == actor_id)
         .execution_options(populate_existing=True))
     if trip is None:
         reject('NOT_FOUND', 'rental_id')
+
     if request_key is None:
         reject('REQUEST_KEY_REQUIRED', 'request_key')
+
     payload = dict(end_km=end_km, end_fuel=end_fuel)
     previous = session.scalar(select(Rental).where(
         Rental.user_id == actor_id, Rental.finish_key == request_key)
@@ -60,13 +63,17 @@ def finish_rental(session, actor_id, rental_id, end_km, end_fuel, request_key):
         reject('NOT_FOUND', 'rental_id')
     if trip.status != 'active':
         reject('ALREADY_CLOSED', 'rental_id')
+
     if car.status != 'rented' or session.scalar(select(Maintenance.id).where(
             Maintenance.vehicle_id == car.id, Maintenance.closed_at.is_(None)).limit(1)):
         reject('VEHICLE_UNAVAILABLE', 'vehicle_id')
+
     if type(end_km) is not int or end_km < max(trip.start_km, car.kilometrage):
         reject('INVALID_ODOMETER', 'end_km')
+
     if type(end_fuel) is not int or not 0 <= end_fuel <= 100:
         reject('INVALID_FUEL', 'end_fuel')
+
     finished = session.scalar(select(func.clock_timestamp()))
     elapsed = finished - trip.start_time
     seconds = (Decimal(elapsed.days * 86400 + elapsed.seconds)
@@ -75,12 +82,14 @@ def finish_rental(session, actor_id, rental_id, end_km, end_fuel, request_key):
                               .where(RentalService.rental_id == trip.id))
     total = calculate_price(seconds, end_km - trip.start_km, trip.billing_mode,
                             trip.unit_rate, trip.discount_pct, services)
+
     session.execute(text("SELECT set_config('app.actor_id', :actor, true)"), {'actor': str(actor_id)})
     trip.status, trip.end_time = 'completed', finished
     trip.end_km, trip.end_fuel = end_km, end_fuel
     trip.price = total
     trip.finish_key, trip.finish_payload = request_key, payload
     session.flush()
+
     record_payment(session, trip.id, total, finished, request_key)
     car.kilometrage, car.fuel_level = end_km, end_fuel
     car.status = 'maintenance' if end_fuel < 15 else 'available'

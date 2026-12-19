@@ -1,4 +1,3 @@
-"""ORM review cutover: deferred failures and pooled event context."""
 import psycopg
 from psycopg import sql
 import pytest
@@ -7,7 +6,7 @@ from sqlalchemy import text
 from app.schemas import DrivingLicenseRequest
 from app.transactions import make_session_factory, operation
 from app.verifications import submit_license
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_verifications import decide, document, state, submit, user_audit
 
 
@@ -51,7 +50,7 @@ def test_review_event_is_consumed_and_cannot_leak_after_commit_or_rollback(works
                 assert fail and state(ws) == before
             with factory.begin() as session:
                 assert session.scalar(text("SELECT nullif(current_setting('app.user_event',true),'')")) is None
-                # Arbitrary/no-change user writes are outside the agreed audit scope.
+                # Произвольные обновления пользователя, в том числе без изменения значений, не входят в область аудита.
                 session.execute(text(f'UPDATE {ws.settings.schema}.users SET review_version=review_version '
                                      'WHERE id=:id'), {'id': ws.regular_id})
             assert len(user_audit(ws)) == (0 if fail else 1)

@@ -1,4 +1,3 @@
-"""TB08: retry payments, original outcomes and current debt/revenue under the restricted API LOGIN."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -14,9 +13,9 @@ from app.main import create_app
 from app.schemas import RegisterRequest
 from scripts.create_admin import provision_admin
 from scripts.manage_db import prepare_database
-from test_administration import account_data, deployment, login_headers, operator, workspace
+from test_administration import account_data, deployment as deployment, login_headers, operator, workspace as workspace
 from test_finish_api import finish, revenue, state
-from test_rentals_api import db, fleet, start
+from test_rentals_api import db, fleet as fleet, start
 
 
 def pay(ws, rental_id, *, key=None, headers=None, **kwargs):

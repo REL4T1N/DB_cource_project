@@ -1,4 +1,3 @@
-"""Fleet input, administrative cards and filters."""
 from datetime import datetime
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo

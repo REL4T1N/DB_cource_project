@@ -1,4 +1,3 @@
-"""TB09: current eligibility, optimistic versions, shared client locks and atomic admission audit."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
@@ -9,10 +8,10 @@ from psycopg import sql
 import pytest
 
 from scripts.manage_db import prepare_database
-from test_administration import deployment, login_headers, workspace
+from test_administration import deployment as deployment, login_headers, workspace as workspace
 from test_finish_api import finish, state as rental_state
 from test_payments_api import pay
-from test_rentals_api import db, fleet, start
+from test_rentals_api import db, fleet as fleet, start
 from test_verifications import (card, decide, document, state as verification_state,
                                  submit, user_audit, wait_for_lock)
 
@@ -55,7 +54,7 @@ def test_block_active_client_return_pay_unblock_reapprove_with_original_token(fl
     assert result['decision_at'].endswith('+03:00')
     blocked_profile = profile(ws)
     assert blocked_profile['verification_status'] == 'blocked' and blocked_profile['decision_reason'] == reason.strip()
-    assert login_headers(ws.client, ws.regular)  # A blocked client can still log in.
+    assert login_headers(ws.client, ws.regular)  # Заблокированный клиент по-прежнему может войти в систему.
     before = state(ws)
     assert start(ws, vehicle_id=ws.vehicles[1]).status_code == 403
     assert ws.client.put('/me/driving-license', json=document(), headers=original_headers).status_code == 403

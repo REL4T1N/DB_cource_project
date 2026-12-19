@@ -1,4 +1,3 @@
-"""Account read projections over SQL-owned tables."""
 from sqlalchemy import select
 
 from app.orm import DrivingLicense, User
