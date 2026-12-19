@@ -1,4 +1,3 @@
-"""Pure counterpart of SQL 08 calculate_price; no database or HTTP dependencies."""
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 
@@ -6,12 +5,6 @@ def calculate_price(
     elapsed_seconds: Decimal, distance_km: int, billing_mode: str,
     unit_rate: Decimal, discount_pct: Decimal, services_total: Decimal,
 ) -> Decimal:
-    """Discount the base only, add services, then round once to kopecks.
-
-    Numeric inputs accept Decimal or int, never binary floats. Invalid arguments
-    raise ValueError naming the argument (SQL counterpart uses SQLSTATE 22023).
-    No money_rub size limit here: storage enforces numeric(14,2), as in SQL 08.
-    """
     numbers = {}
     for name, value in (
         ('elapsed_seconds', elapsed_seconds), ('unit_rate', unit_rate),
@@ -19,10 +12,13 @@ def calculate_price(
     ):
         if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
             raise ValueError(f'{name} must be a finite decimal')
+
         value = Decimal(value)
         if not value.is_finite() or value < 0:
             raise ValueError(f'{name} must be finite and nonnegative')
+
         numbers[name] = value
+
     elapsed_seconds, unit_rate, discount_pct, services_total = numbers.values()
     if unit_rate == 0:
         raise ValueError('unit_rate must be positive')
@@ -33,8 +29,7 @@ def calculate_price(
     if billing_mode not in ('minute', 'km'):
         raise ValueError('billing_mode must be minute or km')
 
-    # Do not let the caller's Decimal precision silently round intermediate money.
-    # Account for coefficient digits AND scale before products/addition/quantize.
+    # Увеличение точности Decimal.
     precision = 32 + len(str(distance_km)) + sum(
         len(v.as_tuple().digits) + abs(v.as_tuple().exponent) for v in numbers.values())
     with localcontext() as context:

@@ -1,4 +1,3 @@
-"""Stage 3: committed scenarios, full rollback and observed Session lock races."""
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier, Event
@@ -15,7 +14,7 @@ from app.maintenance_operations import run_close_maintenance
 from app.payments import retry_payment, run_retry_payment
 from app.rental_finish import finish_rental, run_finish_rental
 from app.transactions import operation
-from test_python_rental_start import call, execute, rental_database, state
+from test_python_rental_start import call, execute, rental_database as rental_database, state
 
 
 def snapshot(settings):
@@ -52,7 +51,7 @@ def test_composite_return_snapshots_audit_and_replay(rental_database, fuel, mode
     factory, settings = rental_database
     trip = start(factory, settings, mode=mode)
     execute(settings, "UPDATE rentals SET start_time=clock_timestamp()-interval '61 seconds' WHERE id=%s", (trip,))
-    # Late eligibility changes do not prevent returning; live prices are irrelevant.
+    # Изменение допуска не мешает возврату; текущие цены не влияют на результат.
     execute(settings, """UPDATE users SET verification_status='blocked' WHERE id=2;
         UPDATE tariffs SET unit_rate=999,enabled=false;
         UPDATE services SET price=1,enabled=false;
@@ -60,7 +59,7 @@ def test_composite_return_snapshots_audit_and_replay(rental_database, fuel, mode
     key = uuid4()
     before = snapshot(settings)
     result = finish(factory, trip, key, end_fuel=fuel)
-    assert result['price'] == Decimal(expected)  # Discount base, then add 80 + 20.
+    assert result['price'] == Decimal(expected)  # Скидка применяется к базе, затем прибавляются 80 + 20.
     assert result['distance_km'] == 10 and result['debt'] == 0
     assert result['payment_status'] == 'succeeded'
     expected_status = 'maintenance' if fuel == 14 else 'available'
@@ -104,7 +103,6 @@ def test_failed_debt_repayment_and_original_receipts_after_refuel_and_next_trip(
     paid = pay(factory, trip, paid_key)
     assert paid['status'] == 'succeeded' and paid['amount'] == 190 and paid['debt'] == 0
     rejected('ALREADY_PAID', lambda: pay(factory, trip))
-    # Refuel and close maintenance through Python.
     execute(settings, """INSERT INTO users(full_name,phone,email,birth_date,password_hash,role,verification_status)
         VALUES('Operator','+73333333333','operator@test.local','1990-01-01','disabled','admin',NULL)""")
     run_close_maintenance(factory, 3, original['maintenance_id'], 70, 80, uuid4())
@@ -221,8 +219,8 @@ def test_unexpected_unique_violation_propagates_without_transaction_retry(rental
         execute(settings, 'UPDATE payment_simulator_config SET decline=true')
         finish(factory, trip)
         execute(settings, 'UPDATE payment_simulator_config SET decline=false')
-    # A real unrelated 23505 at payment insertion. Sequence increments survive
-    # rollback and reveal whether the wrapper attempted an unwanted retry.
+    # Реальная посторонняя ошибка 23505 при вставке платежа. Последовательность переживает
+    # откат и выявляет нежелательную повторную попытку обёртки.
     execute(settings, """CREATE SEQUENCE unexpected_unique_probe;
         CREATE FUNCTION duplicate_payment_service() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -294,7 +292,7 @@ def test_two_sessions_observe_lock_refresh_and_never_double_charge(rental_databa
     def compete():
         try:
             with operation(factory, 2) as session:
-                # Force stale identity-map state before the other transaction commits.
+                # Создаём устаревшее состояние карты идентичности до COMMIT другой транзакции.
                 session.get(User, 2)
                 cached = session.get(Rental, trip)
                 car = session.get(Vehicle, 1)
@@ -348,9 +346,9 @@ def test_transaction_conflicts_retry_whole_operation_then_report_exhaustion(rent
         execute(settings, 'UPDATE payment_simulator_config SET decline=true')
         finish(factory, trip)
         execute(settings, 'UPDATE payment_simulator_config SET decline=false')
-    # The sequence survives rollback: fail once, succeed, then fail all 3 retries.
-    # payments is reached after updating rentals in finish, so the first failed
-    # transaction must also roll back its rental audit and finish key.
+    # Последовательность переживает откат: сначала один сбой, затем успех, затем все три сбоя.
+    # При возврате payments записывается после rentals, поэтому первая неудачная
+    # транзакция должна откатить также аудит аренды и ключ завершения.
     execute(settings, f"""CREATE SEQUENCE conflict_probe;
         CREATE FUNCTION payment_conflict() RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE n bigint := nextval('conflict_probe');
@@ -372,7 +370,7 @@ def test_transaction_conflicts_retry_whole_operation_then_report_exhaustion(rent
     assert len(saved['audit_log']) == len(before['audit_log']) + (2 if kind == 'finish' else 0)
     assert action(factory, trip, key) == result
     assert snapshot(settings) == saved
-    # A new unpaid trip lets the same probe exercise exhaustion independently.
+    # Новая неоплаченная поездка позволяет независимо проверить исчерпание попыток.
     next_trip = start(factory, settings, options=False)
     if kind == 'payment':
         execute(settings, 'DROP TRIGGER payment_conflict ON payments; UPDATE payment_simulator_config SET decline=true')

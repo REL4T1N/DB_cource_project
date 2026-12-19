@@ -1,4 +1,3 @@
-"""Environment settings. Validation errors contain names, never secret values."""
 from dataclasses import dataclass, field
 import os
 import re

@@ -1,4 +1,3 @@
-"""Administrative brands and models, with strict partial updates."""
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator

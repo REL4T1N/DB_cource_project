@@ -1,4 +1,3 @@
-"""Deterministic historical simulation, independent of sessions and wall clocks."""
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -46,7 +45,7 @@ def simulate(cars, drivers, tariffs, services, promos, admin_id, count, seed, wr
         car['fuel_level'] = fuel
         heappush(queue, (due, car['id'], 'start', car, None))
 
-    # Keep the requested completed count and at least one active operation on top.
+    # Сохраняем заданное число завершённых операций и добавляем хотя бы одну активную.
     while completed < count or not active:
         instant, _, kind, car, trip = heappop(queue)
         last_time = instant

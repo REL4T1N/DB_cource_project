@@ -1,4 +1,3 @@
-"""Phase 3: released baselines, subsequent schema/ACL releases and damaged history."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import os
@@ -18,11 +17,11 @@ from app.database import is_ready
 from app.main import create_app
 from scripts.manage_db import prepare_database, owner_environment
 import scripts.migrate as runner
-from test_runtime import runtime
-from test_sql_baseline import empty_schema
+from test_runtime import runtime as runtime
+from test_sql_baseline import empty_schema as empty_schema
 from test_sql_rejection import snapshot
-from test_administration import deployment, workspace
-from test_rentals_api import fleet, start, db
+from test_administration import deployment as deployment, workspace as workspace
+from test_rentals_api import fleet as fleet, start, db
 from test_finish_api import finish
 from test_payments_api import pay, debts
 from test_maintenance_api import open_job, close_job
@@ -39,7 +38,7 @@ def installed(empty_schema, monkeypatch):
 
 @pytest.fixture
 def release(tmp_path, monkeypatch):
-    """Publish a real CLI application copy; all fictitious releases stay in tmp_path."""
+    """Копия приложения для настоящего CLI; все вымышленные выпуски остаются в tmp_path."""
     for directory in ('scripts', 'app', 'sql'):
         shutil.copytree(ROOT / directory, tmp_path / directory)
     original = (tmp_path / 'scripts/migrate.py').read_text()
@@ -156,15 +155,15 @@ def test_populated_upgrade_replays_all_receipts_and_preserves_every_value(fleet,
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(sql.SQL("COMMENT ON CONSTRAINT {} ON {}.users IS 'tampered'").format(
                 sql.Identifier(runner.HISTORY_MARKER), sql.Identifier(ws.settings.schema)))
-    # An older application must refuse this known newer database without any writes.
+    # Старое приложение должно отвергнуть известную более новую БД без каких-либо записей.
     before_old = saved(ws.settings, deployment=True)
     release.cli(ws.settings, success=False, root=ROOT)
     assert saved(ws.settings, deployment=True) == before_old
-    # ACL replay restores a lost grant, retaining both schema and ACL applied_at.
+    # Повтор ACL восстанавливает утраченное право, сохраняя applied_at схемы и ACL.
     db(ws, 'REVOKE SELECT(applied_at) ON schema_migrations FROM carsharing_api')
     release.cli(ws.settings)
     assert saved(ws.settings) == upgraded
-    # New operations retain SQL audit context after the upgrade, too.
+    # Новые операции сохраняют контекст SQL-аудита и после обновления.
     opened_after = open_job(ws, vehicle_id=ws.vehicles[2])
     assert opened_after.status_code == 201, opened_after.text
     assert db(ws, 'SELECT actor_id FROM audit_log ORDER BY id DESC LIMIT 1') == [(ws.admin_id,)]
@@ -286,13 +285,13 @@ def test_concurrent_setup_serializes_future_schema_and_acl(installed, release):
 
 @pytest.mark.parametrize('previous_acl', [False, True])
 def test_genuine_previous_baseline_upgrades_without_changing_original_times(empty_schema, release, previous_acl):
-    # Reproduce a baseline without the history migration, optionally with ACL.
+    # Воспроизводим baseline без миграции истории, с ACL или без него.
     with psycopg.connect() as conn:
         for filename in runner.BASELINE_FILES:
             conn.execute(runner.read_sql(filename))
         conn.execute("INSERT INTO schema_migrations(version) VALUES ('baseline_v1')")
         if previous_acl:
-            # Only grant access to objects available before 0002_services_enabled.
+            # Выдаём права только на объекты, существовавшие до 0002_services_enabled.
             acl = runner.read_sql(runner.ACL_FILE).replace('lock_services, ', '')
             acl = acl.replace('(name,price,enabled)', '(name,price)')
             conn.execute(acl)

@@ -1,4 +1,3 @@
-"""Phase 6: full HTTP lifecycle, deferred failures and populated-schema upgrade."""
 from uuid import uuid4
 
 import psycopg
@@ -19,11 +18,11 @@ from app.rentals import Rentals
 from app.maintenance_operations import run_open_maintenance, run_close_maintenance
 from scripts.manage_db import prepare_database
 from baseline_setup import populated_baseline
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_finish_api import finish, revenue, state
 from test_maintenance_api import card, close_job, open_job
 from test_payments_api import debts, pay
-from test_rentals_api import db, fleet, start
+from test_rentals_api import db, fleet as fleet, start
 from rental_setup import SETUP
 
 
@@ -225,7 +224,7 @@ def test_repeated_baseline_preserves_receipts_keys_history_and_permissions(deplo
         assert run_open_maintenance(factory, 1, 1, 'inspection', open_key) == opened
         assert run_close_maintenance(factory, 1, opened['maintenance_id'], 80, 15, close_key) == closed
         assert snapshot() == before
-        # HTTP replays under the restricted LOGIN preserve baseline receipts.
+        # HTTP-повторы под ограниченным LOGIN сохраняют исходные результаты baseline.
         tokens = Tokens(settings)
         client_headers = {'Authorization': 'Bearer ' + tokens.issue(2)}
         admin_headers = {'Authorization': 'Bearer ' + tokens.issue(1)}

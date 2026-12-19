@@ -1,4 +1,3 @@
-"""Maintenance scenarios against real migrations and independent connections."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 import time
@@ -14,7 +13,7 @@ from app.maintenance_operations import (open_maintenance, close_maintenance,
     run_open_maintenance, run_close_maintenance)
 from app.orm import Maintenance, Vehicle
 from app.transactions import operation
-from test_python_rental_start import rental_database, execute, call
+from test_python_rental_start import rental_database as rental_database, execute, call
 from test_python_finish_payments import snapshot, finish
 
 
@@ -179,7 +178,7 @@ def test_manual_lifecycle_contract_and_audit(rental_database):
     assert all(r['actor_id'] == 1 for r in audit)
     assert audit[-1]['old_row']['kilometrage'] == 60
     assert audit[-1]['new_row']['kilometrage'] == 80
-    # The database odometer trigger remains active for direct writes as well.
+    # Триггер одометра БД действует и при прямых записях.
     with pytest.raises(CheckViolation, match='odometer cannot decrease'):
         execute(settings, 'UPDATE vehicles SET kilometrage=79 WHERE id=1')
     assert snapshot(settings) == after

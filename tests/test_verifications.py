@@ -1,4 +1,3 @@
-"""TB04: document lifecycle, SQL locks, rollback and privacy with real PostgreSQL."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import json
@@ -17,8 +16,8 @@ from app.schemas import RegisterRequest
 from scripts.create_admin import provision_admin
 from scripts.manage_db import OWNER, prepare_database
 from baseline_setup import populated_baseline
-# Reuse the real deployment and authenticated API fixtures from TB03.
-from test_administration import account_data, deployment, login_headers, operator, workspace
+# Используем фикстуры реального развёртывания и авторизованного API из TB03.
+from test_administration import account_data, deployment as deployment, login_headers, operator, workspace as workspace
 
 
 def today():
@@ -112,7 +111,7 @@ def test_rejection_correction_category_replacement_and_approval(workspace):
         assert pending[field] is None
     assert card(ws)["driving_license"]["categories"] == ["C"]
     assert decide(ws, 1).status_code == 409
-    assert decide(ws, 3).status_code == 200  # A concrete model's category is checked at rental start.
+    assert decide(ws, 3).status_code == 200  # Категория конкретной модели проверяется при старте аренды.
     assert ws.client.get("/me", headers=ws.client_headers).json()["next_action"] == "choose_vehicle"
     assert len(user_audit(ws)) == 4
 
@@ -401,7 +400,7 @@ def test_aborted_transaction_replays_are_bounded_and_atomic(workspace, state_cod
     with psycopg.connect(autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE SEQUENCE {}.verification_attempts").format(schema))
         conn.execute(sql.SQL("GRANT USAGE ON SEQUENCE {}.verification_attempts TO {}").format(schema, sql.Identifier(OWNER)))
-        # A non-transactional sequence counts attempts even when the injected error rolls back writes.
+        # Нетранзакционная последовательность считает попытки даже при откате записей из-за внедрённой ошибки.
         body = sql.SQL("""CREATE FUNCTION {}.abort_verification() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN IF NEW.entity='users' AND nextval({})<={} THEN
                 RAISE EXCEPTION USING ERRCODE={},MESSAGE='injected transaction abort';

@@ -1,4 +1,3 @@
-"""TB06: committed receipts, payment outcomes, retries and current revenue on PostgreSQL 16."""
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
@@ -15,8 +14,8 @@ from app.main import create_app
 from app.schemas import RegisterRequest
 from scripts.create_admin import provision_admin
 from scripts.manage_db import prepare_database
-from test_administration import account_data, deployment, login_headers, operator, workspace
-from test_rentals_api import db, fleet, start
+from test_administration import account_data, deployment as deployment, login_headers, operator, workspace as workspace
+from test_rentals_api import db, fleet as fleet, start
 
 
 PERIOD = {'from': '2000-01-01T00:00:00+03:00', 'to': '2100-01-01T00:00:00+03:00'}
@@ -77,7 +76,7 @@ def test_return_receipt_catalog_history_and_current_revenue(fleet, decline, fuel
         assert items == []
     else:
         assert items == [{'month': receipt['end_time'][:7] + '-01', 'revenue': '149.90'}]
-    # The materialized view is deliberately stale: the HTTP report reads current payments.
+    # Материализованное представление намеренно устарело: HTTP-отчёт читает текущие платежи.
     assert db(ws, 'SELECT count(*) FROM mv_monthly_revenue')[0][0] == 0
 
 
@@ -91,7 +90,7 @@ def test_receipt_uses_start_snapshots_of_tariff_services_and_promo(fleet):
     db(ws, 'UPDATE services SET price=1,enabled=false')
     db(ws, 'UPDATE promocodes SET percent=100,enabled=false WHERE id=%s', (promo,))
     receipt = finish(ws, trip['rental_id']).json()
-    assert receipt['price'] == '123456789142.26'  # 10 * 9.99 * 80% + both original service prices.
+    assert receipt['price'] == '123456789142.26'  # 10 × 9.99 × 80% плюс исходные цены обеих услуг.
     assert revenue(ws).json()['items'][0]['revenue'] == receipt['price']
     card = ws.client.get(f"/rentals/{trip['rental_id']}", headers=ws.client_headers).json()
     assert card['unit_rate'] == '9.99' and Decimal(card['discount_pct']) == 20

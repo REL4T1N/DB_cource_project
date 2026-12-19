@@ -1,4 +1,3 @@
-"""Atomic, bounded CSV import through mapped tables and shared vehicle rules."""
 import argparse
 import csv
 from itertools import islice
@@ -6,7 +5,6 @@ from pathlib import Path
 import re
 import sys
 
-# Also support the established `python scripts/import_vehicles.py FILE` command.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -22,7 +20,7 @@ from scripts.orm_db import operator_session
 
 HEADER = ["model_id","plate","vin","manufacture_year","fuel_type","fuel_level","kilometrage","commissioned_at"]
 BATCH_SIZE = 500
-MAX_BATCH_SIZE = 5000  # Nine bound VALUES columns must fit PostgreSQL's parameter limit.
+MAX_BATCH_SIZE = 5000  # Девять столбцов VALUES должны укладываться в лимит параметров PostgreSQL.
 IMPORT_LOCK = 7812510601
 
 
@@ -60,8 +58,6 @@ def normalized_records(session, batch):
         normalized_vehicle_expression('fuel_type', source.c.fuel_type).label('fuel_type'),
         cast(source.c.fuel_level, SmallInteger).label('fuel_level'),
         cast(source.c.kilometrage, Integer).label('kilometrage'),
-        # Keep timestamp text for INSERT binding: PostgreSQL retains DateStyle and
-        # support for years outside Python datetime's range.
         source.c.commissioned_at, extract('year', entered).label('commissioned_year'))\
         .order_by(source.c.record)
     result = []
@@ -76,13 +72,11 @@ def write_batch(session, batch):
     prepared = normalized_records(session, batch)
     inserted = session.execute(insert(Vehicle).returning(Vehicle.id, Vehicle.vin),
                                [fields for _, fields in prepared]).all()
-    # Never assume RETURNING follows input order. VIN is normalized and unique.
     by_vin = {vin: vehicle_id for vehicle_id, vin in inserted}
     jobs = [job for _, row in prepared if (job := automatic_maintenance_values(
         by_vin[row['vin']], row['fuel_level'], row['commissioned_at'])) is not None]
     if jobs:
-        # RETURNING enables SQLAlchemy's multi-VALUES insertmanyvalues path here
-        # too; no per-job round trip or dependency on the returned ID order.
+        # RETURNING включает пакетный insertmanyvalues SQLAlchemy:
         session.execute(insert(Maintenance).returning(Maintenance.id), jobs).close()
 
 
@@ -95,7 +89,6 @@ def rejection(error):
         return 'duplicate ' + ('vin' if constraint == 'vehicles_vin_key' else 'plate')
     if state == '23503' and constraint == 'vehicles_model_id_fkey':
         return 'unknown model_id'
-    # Do not print SQL, parameters, connection strings or arbitrary trigger text.
     return f'database rejected the record (SQLSTATE {state or "unknown"})'
 
 
@@ -106,9 +99,8 @@ def checked_batch(session, batch):
         return
     except (DBAPIError, ApiError) as error:
         original = error
-    # Only failed batches take this path. Successful prefixes intentionally remain
-    # visible inside the probe, so duplicates within the batch report the later row.
-    # The entire probe rolls back, including every SQL audit row and automatic job.
+    # Этот путь нужен только ошибочным порциям.
+    # Пробная транзакция целиком откатывается, включая SQL-аудит и автоматическое ТО.
     probe = session.begin_nested()
     try:
         for row in batch:
@@ -116,8 +108,8 @@ def checked_batch(session, batch):
                 write_batch(session, [row])
             except (DBAPIError, ApiError) as error:
                 raise CSVImportError(row[0], rejection(error)) from None
-        # A statement-level/non-repeatable technical failure has no proven source
-        # record. Report its batch honestly and abort the entire file anyway.
+        # Для ошибки уровня запроса или невоспроизводимого сбоя нельзя достоверно определить
+        # исходную запись: указываем порцию и отменяем импорт всего файла.
         raise RuntimeError(f'CSV records {batch[0][0]}-{batch[-1][0]}: batch failed; '
                            f'could not isolate a record ({rejection(original)})') from None
     finally:
@@ -141,7 +133,6 @@ def import_csv(path, *, batch_size=BATCH_SIZE):
                 while batch := list(islice(rows, batch_size)):
                     checked_batch(session, batch)
         except DBAPIError as error:
-            # Includes failed COMMIT. The operator boundary has already rolled back.
             raise RuntimeError('Import transaction failed; no records committed '
                                f'({rejection(error)})') from None
 

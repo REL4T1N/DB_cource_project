@@ -1,4 +1,3 @@
-"""One-off capture: run against the frozen pre-baseline image, never at runtime."""
 import hashlib
 import json
 from pathlib import Path
@@ -28,7 +27,6 @@ target.mkdir(exist_ok=True)
 schema = 'sql_reference_55'
 with psycopg.connect(autocommit=True) as conn:
     assert conn.info.dbname == 'carsharing_test' and conn.info.host == 'db'
-    # This capture-only schema lives in the isolated test Compose cluster.
     conn.execute('DROP SCHEMA IF EXISTS sql_reference_55 CASCADE')
 prepare_database(schema, 'ephemeral-capture-password')
 with psycopg.connect(autocommit=True) as conn:

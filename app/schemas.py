@@ -19,7 +19,6 @@ class EmailInput(Input):
     @classmethod
     def normalize_email(cls, value):
         try:
-            # .test is part of the course data; no DNS or external mail service is used.
             return validate_email(value.strip().lower(), check_deliverability=False,
                                   test_environment=True).normalized.lower()
         except EmailNotValidError:

@@ -1,6 +1,4 @@
-"""TB11: fleet CRUD, atomic auto-maintenance and history under real row locks."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from threading import Barrier
 from uuid import uuid4
 
@@ -9,7 +7,7 @@ from psycopg import sql
 import pytest
 
 from scripts.manage_db import prepare_database
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_catalog_api import create as catalog_create
 from test_finish_api import finish, state
 from test_maintenance_api import card as job_card, close_job
@@ -41,7 +39,7 @@ def garage(workspace):
     brand = catalog_create(ws, 'brands', name='TB11')
     model = catalog_create(ws, 'models', brand_id=brand['id'], name='Car', category='B')
     ws.brand, ws.model = brand['id'], model['id']
-    # Tariff CRUD is TB12; these are preexisting offers, not manual vehicle setup.
+    # CRUD тарифов проверяется в TB12; здесь готовые предложения, а не ручная подготовка машины.
     ws.tariffs = [db(ws, "INSERT INTO tariffs(name,billing_mode,unit_rate) VALUES ('Tariff','km',10) RETURNING id")[0][0]]
     return ws
 
@@ -174,7 +172,7 @@ def test_history_blocks_model_change_and_deletion(garage, used_by):
         job_id = ws.client.get('/maintenance', headers=ws.headers).json()['items'][0]['id']
         if used_by == 'closed_job':
             assert close_job(ws, job_id).status_code == 200
-        # Maintenance does not count as a trip: model changes are allowed.
+        # ТО не считается поездкой, поэтому изменение модели разрешено.
         assert patch(ws, car['id'], model_id=other['id']).status_code == 200
     else:
         trip = start(ws).json()

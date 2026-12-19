@@ -1,11 +1,8 @@
-"""Generator acceptance on installations created by the current baseline setup."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from decimal import Decimal
-import json
 import os
 from pathlib import Path
-import platform
 import subprocess
 import sys
 from time import monotonic, perf_counter, sleep
@@ -25,15 +22,11 @@ from app.main import create_app
 from app.database import is_ready
 from app.security import Tokens
 import scripts.benchmark as timing
-from scripts.migrate import database_state, MigrationStateError
 from scripts.benchmark import benchmark
-from scripts.db import run
-from scripts.fixture_simulation import GENERATOR_VERSION, key
+from scripts.fixture_simulation import key
 from scripts.generate_data import EMPTY_MODELS, generate
 from scripts.manage_db import prepare_database
-from test_runtime import runtime
-from reports import report_sql
-from test_sql_rejection import snapshot
+from test_runtime import runtime as runtime
 
 
 @pytest.fixture
@@ -205,7 +198,7 @@ def test_late_failure_rolls_back_every_batch_audit_and_refresh(seed_space, point
     if point != 'refresh':
         table = 'audit_log' if point == 'commit' else point
         db(ws, sql.SQL('DROP TRIGGER fail_generation ON {}').format(sql.Identifier(table)))
-    # Identity sequences may have advanced on rollback. References must still work.
+    # Последовательности identity могли продвинуться при откате; ссылки должны остаться рабочими.
     generate(1000, 42)
     invariants(ws, 1000)
 

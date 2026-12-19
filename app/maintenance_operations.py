@@ -1,8 +1,3 @@
-"""Python maintenance operations; PostgreSQL owns constraints and audit triggers.
-
-Use within operation(), or use run_* to return a receipt only after commit.
-Lock order is vehicle → maintenance, shared with the SQL implementation.
-"""
 from sqlalchemy import func, select, text
 
 from app.lock_views import users
@@ -35,28 +30,33 @@ def close_receipt(job):
 
 def open_maintenance(session, actor_id, vehicle_id, reason, request_key):
     authorize(session, actor_id, request_key)
-    # Match SQL btrim (spaces only), including its NULL behavior.
     reason = session.scalar(select(func.btrim(reason)))
     car = None
     for after_lock in (False, True):
         job = session.scalar(select(Maintenance).where(
             Maintenance.opened_by == actor_id, Maintenance.open_key == request_key)
             .execution_options(populate_existing=True))
+
         if job is not None:
             if job.vehicle_id != vehicle_id or job.reason != reason:
                 reject('KEY_REUSED', 'request_key')
             return open_receipt(job)
+
         if after_lock:
             break
         car = locked(session, Vehicle, Vehicle.id == vehicle_id)
+
         if car is None:
             reject('NOT_FOUND', 'vehicle_id')
+
     if (car.status != 'available' or active_rental(session, car.id)
         or session.scalar(select(Maintenance.id).where(
             Maintenance.vehicle_id == car.id, Maintenance.closed_at.is_(None)).limit(1))):
         reject('VEHICLE_UNAVAILABLE', 'vehicle_id')
+
     if reason is None or reason == '':
         reject('REASON_REQUIRED', 'reason')
+
     set_actor(session, actor_id)
     job = Maintenance(vehicle_id=car.id, opened_by=actor_id, origin='manual',
                       reason=reason, open_key=request_key,

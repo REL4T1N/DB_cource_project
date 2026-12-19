@@ -1,4 +1,3 @@
-"""Final cutover inventory; retained SQL is intentionally outside this list."""
 
 RETIRED_SIGNATURES = (
     'start_rental(bigint,bigint,bigint,bigint[],text,uuid)',

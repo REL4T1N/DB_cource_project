@@ -22,7 +22,6 @@ def verify_password(password, password_hash):
     try:
         matched = _HASHER.verify(target, password)
     except InvalidHashError:
-        # Invalid stored hashes have the same public failure as unknown accounts.
         verify_password(password, None)
         return False
     except VerificationError:

@@ -12,7 +12,6 @@ from app.transactions import make_session_factory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT / "scripts"))
 from db import SQL, run
-from reports import report_sql
 from migrate import BASELINE_FILES, MIGRATIONS, migrate
 
 
@@ -58,7 +57,6 @@ def orm_database():
     with psycopg.connect(autocommit=True) as conn:
         conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(name)))
         try:
-            # Use the same installer and ledger protocol as the application.
             with pytest.MonkeyPatch.context() as setup:
                 setup.setenv('PGOPTIONS', (os.environ.get('PGOPTIONS', '') + f' -c search_path={name}').strip())
                 migrate()

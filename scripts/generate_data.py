@@ -1,4 +1,3 @@
-"""Versioned Python simulation and atomic SQLAlchemy demo/load generation."""
 import argparse
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -92,7 +91,7 @@ def generate(count, seed, profile='demo', *, batch_size=BATCH_SIZE):
         writer = HistoryWriter(session, batch_size)
         result = simulate(cars, drivers, tariffs, services, promos, admin, count, seed, writer)
         writer.active(result['active'])
-        # Exactly one final UPDATE per initial car, even for an unchanged value.
+        # Для каждой исходной машины выполняется ровно один итоговый UPDATE.
         update_rows(session, Vehicle, result['cars'], ('kilometrage', 'fuel_level', 'status'))
         shop = vehicle_record(dict(model_id=min(models), license_plate_number='SHOP01', vin='TEST0000000000001',
             manufacture_year=2022, fuel_type='petrol', fuel_level=14, kilometrage=1000,

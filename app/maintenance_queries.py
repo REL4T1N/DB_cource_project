@@ -1,4 +1,3 @@
-"""Administrative maintenance reads without legacy functions or read views."""
 from sqlalchemy import case, select
 
 from app.errors import ApiError

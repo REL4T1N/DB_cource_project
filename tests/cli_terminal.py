@@ -1,4 +1,3 @@
-"""Exercise the real interactive command with a PTY, including getpass echo flags."""
 import errno
 import os
 import select

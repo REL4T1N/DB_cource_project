@@ -1,4 +1,3 @@
-"""Phase 5: ORM offers, real lock ordering, commit failures and Unicode."""
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -13,9 +12,9 @@ from app.offers import ServiceRequest
 from app.promocode_operations import Promocodes
 from scripts.manage_db import prepare_database
 from baseline_setup import populated_baseline
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_promocodes_api import assign, create, data
-from test_rentals_api import db, fleet, start
+from test_rentals_api import db, fleet as fleet, start
 from test_verifications import wait_for_lock
 
 
@@ -81,7 +80,7 @@ def test_unicode_api_then_postgres_normalization_search_and_uniqueness(workspace
 def test_orm_promo_uses_database_case_rules_without_http_preprocessing(workspace):
     ws = workspace
     body = PromoRequest.model_validate(data())
-    # The service sees raw text from non-HTTP callers; PostgreSQL upper differs from Python.
+    # Сервис получает исходный текст и вне HTTP; PostgreSQL upper отличается от Python.
     body.code = ' ßıİ '
     result = ws.client.app.state.promocodes.save(ws.admin_id, body)
     assert result['code'] == db(ws, 'SELECT upper(btrim(%s))', (body.code,))[0][0]

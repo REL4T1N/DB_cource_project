@@ -1,4 +1,3 @@
-"""Explicit preparation and seed commands, using operator credentials only."""
 import argparse
 import os
 from pathlib import Path
@@ -41,13 +40,10 @@ def owner_environment(schema):
 
 
 def run_script(filename, schema, *args):
-    # Passwords remain in the subprocess environment, never command-line arguments.
     try:
         subprocess.run([sys.executable, str(ROOT / "scripts" / filename), *args],
                        env=owner_environment(schema), check=True, capture_output=True)
     except subprocess.CalledProcessError as error:
-        # Only application-authored state errors cross the CLI boundary.
-        # SQL/server diagnostics still take the existing sanitized error path.
         message = error.stderr.decode('utf-8', 'replace').strip()
         prefix = 'Migration state error: '
         if filename == 'migrate.py' and message.startswith(prefix) and '\n' not in message:
@@ -60,13 +56,13 @@ def prepare_database(schema, password):
     if not password or not password.strip():
         raise ConfigurationError("API_DB_PASSWORD is required")
     with psycopg.connect(autocommit=True, connect_timeout=5) as conn:
-        # Keep role/schema preparation and migrations/ACL serial across setup commands.
+        # Подготовка ролей/схемы и применение миграций/ACL выполняются последовательно между командами setup.
         conn.execute("SELECT pg_advisory_lock(7812510600)")
         with conn.transaction():
             conn.execute('SELECT pg_advisory_xact_lock(7812510601)')
             existing = conn.execute("""SELECT r.rolname FROM pg_namespace n
                 JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=%s""", (schema,)).fetchone()
-            # Reject unsupported installations before any role, credential or ACL writes.
+            # Неподдерживаемая установка отвергается до изменения ролей, учётных данных и ACL.
             if existing:
                 database_state(conn, schema)
             migrations.expected_checksums()

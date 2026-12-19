@@ -1,4 +1,3 @@
-"""Isolated, populated baseline for repeat/setup contracts; no historical SQL."""
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path

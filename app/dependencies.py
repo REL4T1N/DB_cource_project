@@ -1,4 +1,3 @@
-"""Current identity for every protected route, resolved from JWT and fresh DB data."""
 from typing import Annotated
 
 from fastapi import Depends, Request

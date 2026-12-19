@@ -1,4 +1,3 @@
-"""Vehicle preparation rules shared by live creation and batch imports."""
 import re
 
 from sqlalchemy import extract, func, select
@@ -43,7 +42,7 @@ def commissioning_year(session, commissioned_at):
 
 
 def vehicle_record(fields, commissioned_year):
-    """Prepare one normalized record without I/O, usable by batch writers."""
+    """Нормализует одну запись без ввода-вывода для использования в пакетной записи."""
     validate_normalized_fields(fields)
     if (fields['manufacture_year'] < 1886 or fields['manufacture_year'] > 32767
             or fields['manufacture_year'] > commissioned_year

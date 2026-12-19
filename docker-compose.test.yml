@@ -1,4 +1,3 @@
-# Separate PostgreSQL cluster: no published ports, working data or .env required.
 services:
   db:
     image: postgres:16

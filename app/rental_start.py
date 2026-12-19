@@ -1,9 +1,3 @@
-"""Transactional rental start for the HTTP API.
-
-Call start_rental inside transactions.operation, or use run_start_rental for a
-committed result with bounded whole-transaction retries. No DDL or SQL business
-function is called here. PostgreSQL retains constraints and audit triggers.
-"""
 import time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -34,8 +28,8 @@ def reject(code, field):
 
 
 def locked(session, model, *conditions):
-    # populate_existing is essential if the caller has already loaded the row:
-    # READ COMMITTED alone does not refresh SQLAlchemy's identity map.
+    # populate_existing нужен для загруженной строки, т.к.
+    # READ COMMITTED не обновляет карту идентичности.
     query = select(model).where(*conditions).with_for_update()
     if model is Vehicle:
         query = query.options(load_only(Vehicle.id, Vehicle.model_id, Vehicle.kilometrage,
@@ -56,57 +50,60 @@ def snapshots(session, trip):
 
 
 def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_code, request_key):
-    """Build the SQL-compatible value result; caller commits before publishing it.
-
-    IDs/UUID use the same typed boundary as SQL; service arrays and promo text
-    are normalized here. On any failure the caller must roll back the entire
-    operation. Lock order: client, car, assignment, license/categories, model,
-    tariff, services by id, promo. Absence of maintenance is protected by the car.
-    """
+    """Блокировки: клиент, машина, права, модель, тариф, услуги, промокод."""
     client = lock_client(session, actor_id)
     if client is None:
         reject('NOT_FOUND', 'actor_id')
     if client.role != 'client':
         reject('FORBIDDEN', 'actor_id')
+
     if request_key is None:
         reject('REQUEST_KEY_REQUIRED', 'request_key')
+
     services = [] if service_ids is None else list(service_ids)
     if any(type(i) is not int for i in services):
         reject('INVALID_SERVICES', 'service_ids')
     if len(set(services)) != len(services):
         reject('DUPLICATE_SERVICES', 'service_ids')
     services.sort()
-    # Preserve the database's collation/case rules (Python upper differs for ß),
-    # and btrim's space-only trimming. This is normalization, not a SQL service call.
+
     code = session.scalar(select(func.nullif(func.upper(func.btrim(promo_code)), '')))
     payload = dict(vehicle_id=vehicle_id, tariff_id=tariff_id, service_ids=services, promo_code=code)
     trip = session.scalar(select(Rental).where(
         Rental.user_id == actor_id, Rental.start_key == request_key)
         .execution_options(populate_existing=True))
+
     if trip is not None:
         if trip.start_payload != payload:
             reject('KEY_REUSED', 'request_key')
         return snapshots(session, trip)
+
     if tariff_id is None:
         reject('TARIFF_REQUIRED', 'tariff_id')
+
     if client.verification_status != 'verified':
         reject('DRIVER_NOT_ELIGIBLE', 'verification_status')
+
     if session.scalar(select(Rental.id).where(Rental.user_id == actor_id, Rental.status == 'active').limit(1)):
         reject('ACTIVE_RENTAL', 'actor_id')
+
     paid = select(func.coalesce(func.sum(Payment.amount), 0)).where(
         Payment.rental_id == Rental.id, Payment.status == 'succeeded').correlate(Rental).scalar_subquery()
     if session.scalar(select(Rental.id).where(Rental.user_id == actor_id,
                       Rental.status == 'completed', Rental.price > paid).limit(1)):
         reject('OUTSTANDING_DEBT', 'actor_id')
+
     car = locked(session, Vehicle, Vehicle.id == vehicle_id)
     if car is None:
         reject('NOT_FOUND', 'vehicle_id')
+
     if (car.status != 'available' or car.fuel_level < 15
         or session.scalar(select(Maintenance.id).where(Maintenance.vehicle_id == vehicle_id,
                                                        Maintenance.closed_at.is_(None)).limit(1))
         or session.scalar(select(Rental.id).where(Rental.vehicle_id == vehicle_id,
                                                   Rental.status == 'active').limit(1))):
         reject('VEHICLE_UNAVAILABLE', 'vehicle_id')
+
     assignment = None
     if code is not None:
         promo_id = session.scalar(select(views.promocodes.c.id).where(views.promocodes.c.code == code))
@@ -114,34 +111,41 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
                             UserPromocode.promocode_id == promo_id)
         if assignment is None:
             reject('INVALID_PROMOCODE', 'promo_code')
+
     license_row = views.shared(session, views.driving_licenses, views.driving_licenses.c.user_id == actor_id)
     categories = session.scalars(select(views.license_categories.c.category).where(
         views.license_categories.c.license_id == (license_row.id if license_row else None))
         .order_by(views.license_categories.c.category).with_for_update(read=True)).all()
     model = views.shared(session, views.models, views.models.c.id == car.model_id)
     tariff = views.shared(session, views.tariffs, views.tariffs.c.id == tariff_id)
+
     if tariff is None:
         reject('TARIFF_NOT_FOUND', 'tariff_id')
+
     if not tariff.enabled:
         reject('TARIFF_UNAVAILABLE', 'tariff_id')
+
     service_rows = session.execute(select(views.services).where(views.services.c.id.in_(services))
         .order_by(views.services.c.id).with_for_update(read=True)).all()
     if len(service_rows) != len(services) or any(not s.enabled for s in service_rows):
         reject('INVALID_SERVICES', 'service_ids')
+
     promo = views.shared(session, views.promocodes, views.promocodes.c.id == assignment.promocode_id) if assignment else None
     started = session.scalar(select(func.clock_timestamp()))
     today = started.astimezone(ZoneInfo('Europe/Moscow')).date()
-    # Match PostgreSQL's date - interval '18 years', including February 29.
     cutoff_day = min(today.day, 28) if today.month == 2 else today.day
     adult_cutoff = today.replace(year=today.year - 18, day=cutoff_day)
+
     if (client.birth_date > adult_cutoff or license_row is None
         or not license_row.issue_date <= today <= license_row.expiration_date
         or model.category not in categories):
         reject('DRIVER_NOT_ELIGIBLE', 'driving_license')
+
     if code is not None and (promo is None or promo.code != code or not promo.enabled
         or assignment.used_at is not None or assignment.rental_id is not None
         or assignment.assigned_at > started or not promo.valid_from <= started < promo.valid_until):
         reject('INVALID_PROMOCODE', 'promo_code')
+
     session.execute(text("SELECT set_config('app.actor_id', :actor, true)"), {'actor': str(actor_id)})
     trip = Rental(user_id=actor_id, vehicle_id=vehicle_id, tariff_id=tariff_id,
                   start_time=started, status='active', start_km=car.kilometrage,
@@ -151,6 +155,7 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
     session.add(trip)
     session.flush()
     session.add_all([RentalService(rental_id=trip.id, service_id=s.id, unit_price=s.price) for s in service_rows])
+
     if assignment:
         assignment.rental_id, assignment.used_at = trip.id, started
     car.status = 'rented'
@@ -159,9 +164,9 @@ def start_rental(session, actor_id, vehicle_id, tariff_id, service_ids, promo_co
 
 
 def run_start_rental(session_factory, actor_id, vehicle_id, tariff_id, service_ids, promo_code, request_key):
-    """Return only after commit; retry only known conflicts in fresh Sessions.
+    """Возвращает результат после COMMIT; повторяет известные конфликты в новых Session.
 
-    Unexpected constraints/SQL errors propagate after rollback.
+    Неожиданные нарушения ограничений и ошибки SQL передаются после отката.
     """
     for attempt in range(3):
         try:

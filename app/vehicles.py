@@ -1,4 +1,3 @@
-"""Fleet CRUD commits the vehicle, automatic maintenance and SQL audit together."""
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
@@ -39,17 +38,21 @@ def patch(session, actor_id, vehicle_id, body):
     if (not changes or vehicle_id <= 0 or changes.get('model_id', 1) <= 0
             or not 1886 <= changes.get('manufacture_year', 1886) <= 32767):
         raise ApiError(422, 'INVALID_RESOURCE')
+
     car = locked(session, actor_id, vehicle_id)
     if ('manufacture_year' in changes
             and changes['manufacture_year'] > commissioning_year(session, car.commissioned_at)):
         raise ApiError(422, 'INVALID_RESOURCE', field='manufacture_year')
+
     if changes.get('model_id', car.model_id) != car.model_id:
         if session.scalar(select(select(Rental.id).where(Rental.vehicle_id == car.id).exists())):
             raise ApiError(409, 'HISTORY_CONFLICT', field='model_id')
+
     for key, value in changes.items():
         setattr(car, key, value)
-        # The existing SQL audit records UPDATE even if values are identical.
+        # SQL-аудит записывает UPDATE даже при неизменных значениях.
         flag_modified(car, key)
+
     session.flush()
     return values(car)
 

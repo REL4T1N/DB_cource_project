@@ -1,4 +1,3 @@
-"""Phase 1: baseline installation, independent equivalence and stage recovery."""
 from dataclasses import replace
 import json
 import os
@@ -18,7 +17,7 @@ from app.main import create_app
 from scripts.manage_db import OWNER, owner_environment, prepare_database
 import scripts.migrate as runner
 from schema_catalog import catalog
-from test_runtime import runtime
+from test_runtime import runtime as runtime
 
 REFERENCE = Path(__file__).parent / 'reference_55_56'
 
@@ -95,7 +94,7 @@ def test_ddl_failure_rolls_back_whole_schema(empty_schema, tmp_path, monkeypatch
 
 
 def test_creation_never_executes_retired_ddl(empty_schema, tmp_path, monkeypatch):
-    # No historical files exist in the source visible to the schema installer.
+    # Исторические файлы отсутствуют в исходниках, доступных установщику схемы.
     shutil.copytree(runner.SQL / 'baseline', tmp_path / 'baseline')
     shutil.copytree(runner.SQL / 'migrations', tmp_path / 'migrations')
     shutil.copytree(runner.SQL / 'permissions', tmp_path / 'permissions')
@@ -157,12 +156,12 @@ def test_acl_failure_is_not_ready_and_can_resume(empty_schema, tmp_path, monkeyp
 def test_damaged_completed_installation_is_never_repaired(runtime, monkeypatch, damage):
     monkeypatch.setenv('PGOPTIONS', owner_environment(runtime.schema)['PGOPTIONS'])
     with psycopg.connect() as conn:
-        # A local transaction tests both checks without committing damage.
+        # Локальная транзакция проверяет оба ограничения без фиксации повреждений.
         conn.execute(damage)
         with pytest.raises(runner.MigrationStateError):
             runner.database_state(conn, runtime.schema)
         conn.rollback()
-    # Exercise the actual installer and HTTP against committed damage too.
+    # Проверяем установщик и HTTP также после фиксации повреждения.
     with psycopg.connect(autocommit=True) as conn:
         backup = conn.execute('SELECT version,applied_at FROM schema_migrations').fetchall()
         if damage == 'DROP TABLE schema_migrations':
@@ -214,7 +213,7 @@ def test_setup_explains_unsupported_state_without_server_details(empty_schema, r
     assert 'Missing migration history' in result.stderr
     assert empty_schema.password not in result.stderr + result.stdout
     assert 'Traceback' not in result.stderr
-    assert is_ready(runtime)  # Rejection must not rotate the shared LOGIN password.
+    assert is_ready(runtime)  # Отказ не должен менять пароль общего LOGIN.
 
 
 def test_portable_reference_matches_independent_catalog(runtime):
@@ -225,9 +224,9 @@ def test_portable_reference_matches_independent_catalog(runtime):
             conn.execute(snapshot)
             actual = catalog(conn, name)
             expected = json.loads((REFERENCE / 'catalog.json').read_text())
-            # The populated snapshot intentionally enabled payment declines.
+            # В заполненном снимке намеренно включены отказы оплаты.
             actual['settings'] = expected['settings']
-            # pg_dump omits explicit owner-only ACL when it equals the default.
+            # pg_dump опускает явные права владельца, совпадающие с правами по умолчанию.
             for fingerprint in (actual, expected):
                 relations = {r[0]: r[1:3] for r in fingerprint['relations']}
                 for entry in fingerprint['table_acl']:

@@ -1,4 +1,3 @@
--- Final schema 55, without historical intermediate definitions.
 CREATE DOMAIN money_rub AS numeric(14,2) CHECK (VALUE >= 0 AND VALUE <> 'NaN');
 CREATE DOMAIN fuel_percent AS smallint CHECK (VALUE BETWEEN 0 AND 100);
 CREATE DOMAIN tariff_mode AS text CHECK (VALUE IN ('minute','km'));

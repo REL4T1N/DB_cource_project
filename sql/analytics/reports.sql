@@ -1,4 +1,3 @@
--- Параметры psql: from_ts, to_ts и min_rentals. Начало периода включается, конец исключается.
 -- Отчёт: 1
 SELECT * FROM v_available_vehicles ORDER BY id;
 

@@ -1,4 +1,3 @@
-"""Administrative brand/model services with SQL normalization and row locks."""
 import re
 
 from sqlalchemy import func, select
@@ -37,7 +36,7 @@ def save_brand(session, actor_id, body, entry_id):
         session.add(row)
     else:
         row = locked(session, actor_id, Brand, entry_id)
-        # Preserve the old UPDATE even when the name is unchanged.
+        # UPDATE нужен для аудита даже при неизменном имени.
         row.name = name
         flag_modified(row, 'name')
     session.flush()
@@ -49,27 +48,33 @@ def save_model(session, actor_id, body, entry_id):
     changes = body.model_dump(exclude_none=True)
     if 'name' in changes:
         changes['name'] = session.scalar(select(func.btrim(changes['name'])))
+
     if (not changes or (entry_id is not None and entry_id <= 0)
             or ('name' in changes and not changes['name'])
             or ('brand_id' in changes and changes['brand_id'] <= 0)
             or ('category' in changes and not re.fullmatch('[A-Z][A-Z0-9]*', changes['category']))
             or (entry_id is None and set(changes) != {'brand_id', 'name', 'category'})):
         raise ApiError(422, 'INVALID_RESOURCE')
+
     if entry_id is None:
         row = Model(**changes)
         session.add(row)
+
     else:
         row = locked(session, actor_id, Model, entry_id)
         if (changes.get('brand_id', row.brand_id) != row.brand_id
                 or changes.get('category', row.category) != row.category):
-            # Never acquire a vehicle lock after this model lock.
+            # После блокировки модели нельзя брать блокировку автомобиля.
             history = select(Rental.id).join(Vehicle, Vehicle.id == Rental.vehicle_id)\
                 .where(Vehicle.model_id == entry_id).exists()
+
             if session.scalar(select(history)):
                 raise ApiError(409, 'HISTORY_CONFLICT')
+
         for key, value in changes.items():
             setattr(row, key, value)
             flag_modified(row, key)
+
     session.flush()
     return values(row)
 
@@ -95,6 +100,7 @@ def listing(session, actor_id, collection, query):
     statement = select(model)
     if query.name is not None:
         statement = statement.where(func.strpos(func.lower(model.name), func.lower(query.name)) > 0)
+
     if collection == 'models':
         for field in ('brand_id', 'category'):
             if getattr(query, field) is not None:

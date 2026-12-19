@@ -16,7 +16,7 @@ from scripts.create_admin import provision_admin
 from scripts.manage_db import prepare_database
 from scripts.db import run
 from scripts.reports import report_sql
-from test_administration import deployment,workspace,account_data,login_headers,operator
+from test_administration import deployment as deployment,workspace as workspace,account_data,login_headers,operator
 from test_rentals_api import db
 
 PERIOD={'from':'2025-01-01T00:00:00+03:00','to':'2025-04-01T00:00:00+03:00'}
@@ -124,8 +124,8 @@ def test_all_nine_cli_reports_match_control_api_without_historical_sql(control, 
 
     for number in range(1, 10):
         query = report_sql(number)
-        # A separate psql connection reads the standalone SQL. The API uses the
-        # retained baseline functions, with independent control-value tests above.
+        # Отдельное соединение psql читает самостоятельный SQL. API вызывает
+        # сохранённые функции baseline; контрольные значения независимо проверены выше.
         with pytest.MonkeyPatch.context() as options:
             options.setenv('PGOPTIONS', env['PGOPTIONS'])
             expected_text = run(query + ';', variables=variables).strip()

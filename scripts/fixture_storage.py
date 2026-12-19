@@ -1,4 +1,3 @@
-"""Bounded historical writes; SQL triggers retain INSERT/UPDATE audit events."""
 from datetime import timedelta
 
 from sqlalchemy import BigInteger, column, insert, update, values
@@ -45,13 +44,13 @@ class HistoryWriter:
             self.closes.append(dict(id=job['_id'], **{f: job[f] for f in CLOSE_FIELDS}))
 
     def flush(self):
-        # Release prior open jobs before inserting the next service for that car.
+        # Закрываем прежние работы до добавления следующего ТО для той же машины.
         update_rows(self.session, Maintenance, self.closes, CLOSE_FIELDS)
         self.closes.clear()
         if not self.pending:
             return
-        # Each wave has distinct clients/cars. Insert active, then complete before
-        # the next wave, retaining partial unique indexes and both audit snapshots.
+        # В каждой порции клиенты и машины не повторяются. Активные аренды завершаются
+        # до следующей порции: сохраняются частичные уникальные индексы и оба снимка аудита.
         waves, car_round, user_round = [], {}, {}
         for trip in self.pending:
             car, user = trip.start['vehicle_id'], trip.start['user_id']

@@ -1,4 +1,3 @@
-"""TB10: real HTTP CRUD, restricted SQL, history protection and first-trip races."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -7,9 +6,9 @@ from psycopg import sql
 import pytest
 
 from scripts.manage_db import prepare_database
-from test_administration import deployment, workspace
+from test_administration import deployment as deployment, workspace as workspace
 from test_finish_api import finish
-from test_rentals_api import db, fleet, start
+from test_rentals_api import db, fleet as fleet, start
 from test_verifications import wait_for_lock
 
 
