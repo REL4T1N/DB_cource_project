@@ -56,7 +56,7 @@ def release(tmp_path, monkeypatch):
         releases = acls
         current_acl = acls[-1][0]
         if acl is not None:
-            current_acl = 'backend_acl_v3'
+            current_acl = 'backend_acl_v2'
             (tmp_path / 'sql' / runner.ACL_FILE).write_text(acl_sql + '\n' + acl, encoding='utf-8')
             releases = (*acls, (current_acl, runner.file_checksum(runner.ACL_FILE)))
         else:
@@ -212,8 +212,8 @@ def test_failed_release_rolls_back_stage_and_can_resume(installed, release, monk
     "DELETE FROM schema_migrations WHERE version='0004_test_index'",
     "DELETE FROM schema_migrations WHERE version='0005_test_index'",
     "DELETE FROM schema_migrations WHERE version='baseline_v1'",
+    "DELETE FROM schema_migrations WHERE version='backend_acl_v1'",
     "DELETE FROM schema_migrations WHERE version='backend_acl_v2'",
-    "DELETE FROM schema_migrations WHERE version='backend_acl_v3'",
     'TRUNCATE schema_migrations', 'DROP TABLE schema_migrations',
     'ALTER TABLE users DROP CONSTRAINT baseline_v1_installed',
     'ALTER TABLE users DROP CONSTRAINT backend_acl_v1_installed',
@@ -265,8 +265,8 @@ def test_fresh_install_records_only_the_acl_snapshot_actually_applied(empty_sche
     release.publish(files=(INDEX,), acl=ACL)
     release.cli(empty_schema)
     current = saved(empty_schema)
-    assert 'backend_acl_v2' not in {r[0]['version'] for r in current['schema_migrations']}
-    assert 'backend_acl_v3' in {r[0]['version'] for r in current['schema_migrations']}
+    assert 'backend_acl_v1' not in {r[0]['version'] for r in current['schema_migrations']}
+    assert 'backend_acl_v2' in {r[0]['version'] for r in current['schema_migrations']}
     assert is_ready(empty_schema)
     for _ in range(2):
         release.cli(empty_schema)

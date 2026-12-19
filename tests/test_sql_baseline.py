@@ -147,7 +147,7 @@ def test_acl_failure_is_not_ready_and_can_resume(empty_schema, tmp_path, monkeyp
 
 @pytest.mark.parametrize('damage', [
     "DELETE FROM schema_migrations WHERE version='baseline_v1'",
-    "DELETE FROM schema_migrations WHERE version='backend_acl_v2'",
+    "DELETE FROM schema_migrations WHERE version='backend_acl_v1'",
     'TRUNCATE schema_migrations', 'DROP TABLE schema_migrations',
     'ALTER TABLE users DROP CONSTRAINT baseline_v1_installed',
     'ALTER TABLE users DROP CONSTRAINT backend_acl_v1_installed',

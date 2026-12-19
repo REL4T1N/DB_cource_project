@@ -13,7 +13,7 @@ else:
     from retired_functions import RETIRED_NAMES
 
 BASELINE_VERSION = 'baseline_v1'
-ACL_VERSION = 'backend_acl_v2'
+ACL_VERSION = 'backend_acl_v1'
 BASELINE_FILES = (
     'baseline/01_schema.sql', 'baseline/02_constraints.sql',
     'baseline/03_indexes.sql', 'baseline/04_views.sql',
@@ -32,9 +32,8 @@ MIGRATIONS = (
     ('0003_derived_distance', 'migrations/0003_derived_distance.sql'),
 )
 BASELINE_DIGEST = 'b161ae47d2ef49d9b03446d5a8d657600cf778deffeaf7944427ea008bdaa045'
-# Previous full ACL snapshots need only their immutable digest, not executable SQL.
-ACL_RELEASES = (('backend_acl_v1', 'bb414691ba15eeeeed461a384173fa2dc5fe358875a6cc715de5cda9056a7775'),
-                ('backend_acl_v2', '97ac57da7907e48dc8901188b85f36d2eeb727720550ca7a4c18edd995dc1c9b'))
+# Current ACL snapshot; append a release only when preserving an existing installation.
+ACL_RELEASES = (('backend_acl_v1', 'b3006d8c06a62f28d4d19d583182f26199a7a331f140133fb13d3254de344e8b'),)
 
 
 class MigrationStateError(RuntimeError):
