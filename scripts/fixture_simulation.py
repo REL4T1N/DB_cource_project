@@ -11,7 +11,7 @@ from app.vehicle_rules import automatic_maintenance_values, vehicle_status
 
 GENERATOR_VERSION = 'python-events-v1'
 MOSCOW = timezone(timedelta(hours=3))
-START = datetime(2025, 1, 31, 9, tzinfo=MOSCOW)
+START = datetime(2026, 1, 31, 9, tzinfo=MOSCOW)
 
 
 def key(value):

@@ -15,11 +15,11 @@ import pytest
 
 from app.database import is_ready
 from app.main import create_app
+from schema_catalog import snapshot
 from scripts.manage_db import prepare_database, owner_environment
 import scripts.migrate as runner
 from test_runtime import runtime as runtime
 from test_sql_baseline import empty_schema as empty_schema
-from test_sql_rejection import snapshot
 from test_administration import deployment as deployment, workspace as workspace
 from test_rentals_api import fleet as fleet, start, db
 from test_finish_api import finish

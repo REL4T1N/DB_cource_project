@@ -1,4 +1,7 @@
+from hashlib import sha256
 import json
+
+from psycopg import sql
 
 
 def catalog(conn, schema):
@@ -59,4 +62,26 @@ def catalog(conn, schema):
         for key, query in queries.items():
             rows = conn.execute(query, (schema,) if '%s' in query else ()).fetchall()
             result[key] = json.loads(json.dumps(rows, default=str).replace(schema, '<schema>'))
+    return result
+
+
+def snapshot(conn, schema, *, deployment=True):
+    """Полные значения, состояния последовательностей, объекты, ACL и конфигурация развёртывания кластера."""
+    result = {'catalog': catalog(conn, schema)}
+    for name, kind in conn.execute("""SELECT relname,relkind FROM pg_class
+            WHERE relnamespace=%s::regnamespace AND relkind IN ('r','m','S') ORDER BY 1""", (schema,)):
+        relation = sql.Identifier(schema, name)
+        if kind == 'S':
+            result[name] = conn.execute(sql.SQL('SELECT last_value,is_called FROM {}').format(relation)).fetchall()
+        else:
+            result[name] = conn.execute(sql.SQL('SELECT to_jsonb(t) FROM {} t ORDER BY to_jsonb(t)::text')
+                                        .format(relation)).fetchall()
+    if not deployment:
+        return result
+    # Хешируем состояние ролей с секретами, чтобы сбой не вывел даже хеши паролей.
+    roles = conn.execute("""SELECT to_jsonb(r)::text FROM pg_authid r WHERE rolname IN
+        ('carsharing_owner','carsharing_api','carsharing_backend') ORDER BY rolname""").fetchall()
+    result['credentials'] = sha256(repr(roles).encode()).hexdigest()
+    result['role_settings'] = conn.execute('SELECT * FROM pg_db_role_setting ORDER BY setdatabase,setrole').fetchall()
+    result['database_acl'] = conn.execute('SELECT datacl::text FROM pg_database WHERE datname=current_database()').fetchall()
     return result

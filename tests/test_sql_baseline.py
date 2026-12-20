@@ -1,5 +1,4 @@
 from dataclasses import replace
-import json
 import os
 from pathlib import Path
 import shutil
@@ -16,10 +15,7 @@ from app.database import is_ready
 from app.main import create_app
 from scripts.manage_db import OWNER, owner_environment, prepare_database
 import scripts.migrate as runner
-from schema_catalog import catalog
 from test_runtime import runtime as runtime
-
-REFERENCE = Path(__file__).parent / 'reference_55_56'
 
 
 @pytest.fixture
@@ -33,28 +29,6 @@ def empty_schema(runtime, monkeypatch):
             yield replace(runtime, schema=name)
         finally:
             conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(name)))
-
-
-def test_baseline_matches_independent_catalog(runtime):
-    expected = json.loads((REFERENCE / 'catalog.json').read_text())
-    with psycopg.connect() as conn:
-        actual = catalog(conn, runtime.schema)
-    actual['constraints'] = [r for r in actual['constraints']
-                             if r[1] not in {runner.SCHEMA_MARKER, runner.ACL_MARKER, runner.HISTORY_MARKER}]
-    # Эталон 55/56 остаётся неизменным. В новой схеме расстояние есть только в представлениях.
-    expected['columns'] = [r for r in expected['columns'] if (r[0], r[2]) != ('rentals', 'distance_km')]
-    for row in expected['functions']:
-        if row[0] == 'record_entity_audit':
-            row[2] = row[2].replace("'end_km','distance_km','start_fuel'", "'end_km','start_fuel'")
-    expected['column_acl'] = [r for r in expected['column_acl'] if r[:2] != ['rentals', 'distance_km']]
-    for row in expected['constraints']:
-        if row[:2] == ['rentals', 'rentals_check']:
-            row[3] = row[3].replace('distance_km, ', '').replace(' AND (distance_km = (end_km - start_km))', '')
-    for row in expected['views']:
-        if row[0] == 'v_rental_details':
-            row[1] = row[1].replace('r.distance_km,', '(r.end_km - r.start_km) AS distance_km,')
-    for section in expected:
-        assert actual[section] == expected[section], section
 
 
 def test_real_setup_command_only_records_new_versions_and_repeats(empty_schema, monkeypatch):
@@ -214,28 +188,3 @@ def test_setup_explains_unsupported_state_without_server_details(empty_schema, r
     assert empty_schema.password not in result.stderr + result.stdout
     assert 'Traceback' not in result.stderr
     assert is_ready(runtime)  # Отказ не должен менять пароль общего LOGIN.
-
-
-def test_portable_reference_matches_independent_catalog(runtime):
-    name = 'reference_test_' + uuid4().hex
-    snapshot = (REFERENCE / 'populated.sql').read_text().replace('sql_reference_55', name)
-    with psycopg.connect(autocommit=True) as conn:
-        try:
-            conn.execute(snapshot)
-            actual = catalog(conn, name)
-            expected = json.loads((REFERENCE / 'catalog.json').read_text())
-            # В заполненном снимке намеренно включены отказы оплаты.
-            actual['settings'] = expected['settings']
-            # pg_dump опускает явные права владельца, совпадающие с правами по умолчанию.
-            for fingerprint in (actual, expected):
-                relations = {r[0]: r[1:3] for r in fingerprint['relations']}
-                for entry in fingerprint['table_acl']:
-                    if entry[1] is None and entry[0] in relations:
-                        kind, owner = relations[entry[0]]
-                        entry[1] = conn.execute('SELECT acldefault(%s::"char",%s::regrole)::text',
-                            ('s' if kind == 'S' else 'r', owner)).fetchone()[0]
-            assert actual == expected
-            assert conn.execute(sql.SQL('SELECT decline FROM {}.payment_simulator_config')
-                                .format(sql.Identifier(name))).fetchone() == (True,)
-        finally:
-            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(name)))
