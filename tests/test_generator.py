@@ -23,7 +23,7 @@ from app.database import is_ready
 from app.security import Tokens
 import scripts.benchmark as timing
 from scripts.benchmark import benchmark
-from scripts.fixture_simulation import key
+from scripts.fixture_simulation import START, key
 from scripts.generate_data import EMPTY_MODELS, generate
 from scripts.manage_db import prepare_database
 from test_runtime import runtime as runtime
@@ -285,15 +285,16 @@ def test_demo_reports_and_materialized_totals_are_available_through_api(seed_spa
     ws = seed_space()
     generate(1000, 42)
     assert is_ready(ws.settings)
+    period_start = START.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    period = {'from': period_start.isoformat(),
+              'to': period_start.replace(year=period_start.year + 1).isoformat()}
     with TestClient(create_app(ws.settings)) as client:
         headers = {'Authorization': 'Bearer ' + Tokens(ws.settings).issue(1)}
         for number in range(1, 10):
-            params = {} if number in (1, 3, 9) else {
-                'from': '2025-01-01T00:00:00+03:00', 'to': '2026-01-01T00:00:00+03:00'}
+            params = {} if number in (1, 3, 9) else period
             response = client.get(f'/reports/{number}', params=params, headers=headers)
             assert response.status_code == 200, response.text
             assert response.json()['report_id'] == number
-        result = client.get('/reports/4', headers=headers, params={
-            'from': '2025-01-01T00:00:00+03:00', 'to': '2026-01-01T00:00:00+03:00'})
+        result = client.get('/reports/4', headers=headers, params=period)
         assert sum(Decimal(row['revenue']) for row in result.json()['items']) == (
             db(ws, 'SELECT sum(revenue) FROM mv_monthly_revenue')[0][0])
