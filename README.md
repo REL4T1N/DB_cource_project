@@ -82,7 +82,8 @@ docker compose -p carsharing-tests -f docker-compose.test.yml down
 
 ## Материалы
 
-- [Предметная область и модель данных](Предметная_область.md)
+- [Предметная область и модель данных](docs/Предметная_область.md)
+- [Архитектура](docs/architecture.md)
 - [Схема и ограничения БД](sql/baseline/)
 - [SQL-отчёты](sql/analytics/reports.sql)
 - [Результаты оптимизации](docs/performance.md)
