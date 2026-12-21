@@ -30,7 +30,7 @@ MIGRATIONS = (
     ('0002_services_enabled', 'migrations/0002_services_enabled.sql'),
     ('0003_derived_distance', 'migrations/0003_derived_distance.sql'),
 )
-BASELINE_DIGEST = '50b728a611a7484b50b5cbdb84b56c63718965e4cbc048f924b860f2bc336b8d'
+BASELINE_DIGEST = '0f2f4b37059128a9b23bd013e5558e6b4a85f984110655537a102c5a051129fe'
 ACL_RELEASES = (('backend_acl_v1', 'b3006d8c06a62f28d4d19d583182f26199a7a331f140133fb13d3254de344e8b'),)
 
 
@@ -93,12 +93,11 @@ def inspect_database(conn, schema):
     markers = dict(conn.execute(
         "SELECT conname,obj_description(oid,'pg_constraint') FROM pg_constraint "
         'WHERE conrelid=to_regclass(%s) AND conname=ANY(%s)',
-        (f'{schema}.users', [SCHEMA_MARKER, ACL_MARKER, HISTORY_MARKER, 'orm_cutover_55'])).fetchall())
+        (f'{schema}.users', [SCHEMA_MARKER, ACL_MARKER, HISTORY_MARKER])).fetchall())
     if routines.intersection(RETIRED_NAMES):
         raise MigrationStateError('Incompatible schema: retired functions are present')
     if SCHEMA_MARKER in markers or ACL_MARKER in markers or BASELINE_VERSION in versions:
-        if (SCHEMA_MARKER not in markers or BASELINE_VERSION not in versions
-                or 'orm_cutover_55' not in markers):
+        if SCHEMA_MARKER not in markers or BASELINE_VERSION not in versions:
             raise MigrationStateError('Incomplete baseline migration history; restore from backup')
         known = {BASELINE_VERSION, *(v for v, _ in MIGRATIONS), *(v for v, _ in ACL_RELEASES)}
         if versions - known:

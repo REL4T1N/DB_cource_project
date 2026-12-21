@@ -8,6 +8,5 @@ CREATE UNIQUE INDEX one_successful_payment ON payments(rental_id) WHERE status='
 -- После закрытия заявки для той же машины можно открыть следующую.
 CREATE UNIQUE INDEX one_open_maintenance ON maintenance(vehicle_id) WHERE closed_at IS NULL;
 
-ALTER TABLE users ADD CONSTRAINT orm_cutover_55 CHECK (id IS NOT NULL);
 -- Independent of ledger rows; removal of a completed stage is corruption.
 ALTER TABLE users ADD CONSTRAINT baseline_v1_installed CHECK (id IS NOT NULL);
